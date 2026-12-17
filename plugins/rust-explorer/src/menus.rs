@@ -174,8 +174,8 @@ pub(super) fn cmd_label() -> &'static str { t!("Открыть командну�
 pub(super) fn open_tab_label() -> &'static str { t!("Открыть в новой вкладке", "Open in new tab", ja: "新しいタブで開く", pt: "Abrir em nova guia", zh: "在新标签页中打开", es: "Abrir en nueva pestaña", de: "In neuem Tab öffnen", fr: "Ouvrir dans un nouvel onglet", tr: "Yeni sekmede aç", tw: "在新分頁中開啟", ko: "새 탭에서 열기") }
 
 /// The short menu for the selection: WinRust's own, so it shows at once. `extra` = the items the long menu has on top,
-/// their labels are reused here. Returns the picked id (0: none).
-pub(super) fn quick_menu(h: HWND, paths: &[PathBuf], extra: &[(u32, &str)], at: Option<POINT>) -> u32 {
+/// their labels are reused here. Returns `(picked_id, goto_entries)` (id 0: none).
+pub(super) fn quick_menu(h: HWND, paths: &[PathBuf], extra: &[(u32, &str)], at: Option<POINT>) -> (u32, Vec<goto::GotoEntry>) {
     let single = paths.len() == 1;
     unsafe {
         let m = CreatePopupMenu();
@@ -196,6 +196,7 @@ pub(super) fn quick_menu(h: HWND, paths: &[PathBuf], extra: &[(u32, &str)], at: 
         add(MENU_CUT, "\u{E8C6}", t!("Вырезать", "Cut", ja: "切り取り", pt: "Recortar", zh: "剪切", es: "Cortar", de: "Ausschneiden", fr: "Couper"));
         add(MENU_COPY, "\u{E8C8}", t!("Копировать", "Copy", ja: "コピー", pt: "Copiar", zh: "复制", es: "Copiar", de: "Kopieren", fr: "Copier", tr: "Kopyala", tw: "複製"));
         add(MENU_COPY_PATH, "\u{E71B}", copy_path_label());
+        let goto_entries = goto::append_submenu(m, paths, None);
         reuse(MENU_RENAME, "\u{E8AC}");
         add(MENU_DELETE, "\u{E74D}", t!("Удалить", "Delete", ja: "削除", pt: "Excluir", zh: "删除", es: "Eliminar", de: "Löschen", fr: "Supprimer", tr: "Sil", tw: "刪除"));
         menu::sep(m);
@@ -209,7 +210,7 @@ pub(super) fn quick_menu(h: HWND, paths: &[PathBuf], extra: &[(u32, &str)], at: 
             add(MENU_PROPERTIES, "\u{E946}", properties_label());
         }
         add(MENU_MORE, "\u{E712}", more_label());
-        menu::track_at(h, m, at) as u32
+        (menu::track_at(h, m, at) as u32, goto_entries)
     }
 }
 
@@ -252,9 +253,14 @@ pub(super) fn item_menu(h: HWND, dir: &Path, paths: &[PathBuf], at: Option<POINT
     let picked = if extra.is_empty() || unsafe { GetKeyState(0x10) } < 0 {
         sh::show(h, paths, extra, at, true)
     } else {
-        match quick_menu(h, paths, extra, at) {
+        let (id, goto_entries) = quick_menu(h, paths, extra, at);
+        match id {
             0 => return,
             MENU_MORE => sh::show(h, paths, extra, at, true),
+            id if goto::is_goto_id(id) => {
+                goto::execute(h, id, &goto_entries, paths);
+                return;
+            }
             id => Ok(sh::MenuChoice::Custom(id)),
         }
     };
