@@ -6,7 +6,7 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::HWND,
-    Storage::FileSystem::{GetFullPathNameW, GetLogicalDrives},
+    Storage::FileSystem::{GetFullPathNameW, GetLogicalDrives, MOVEFILE_REPLACE_EXISTING, MoveFileExW},
     UI::{
         Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL},
         Shell::{SHELLEXECUTEINFOW, ShellExecuteExW, ShellExecuteW},
@@ -368,34 +368,46 @@ pub fn append_bookmark_to_text(existing: &str, group: Option<&str>, path: &Path)
     let raw_label = path.file_name().map(|n| n.to_string_lossy().into_owned()).filter(|s| !s.is_empty()).unwrap_or_else(|| target.to_string());
     let label = sanitize_label(&raw_label);
     let new_line = match group { Some(g) => format!("{g}/{label} = {target}"), None => format!("{label} = {target}") };
+    let nl = if existing.contains("\r\n") || !existing.contains('\n') { "\r\n" } else { "\n" };
     if let Some(g) = group {
         let prefix = format!("{g}/");
         let lines: Vec<&str> = existing.lines().collect();
         if let Some(last_idx) = lines.iter().rposition(|l| l.trim_start().starts_with(&prefix)) {
             let mut out = Vec::with_capacity(lines.len() + 1);
             for (i, &l) in lines.iter().enumerate() {
-                out.push(l.to_string());
-                if i == last_idx { out.push(new_line.clone()); }
+                out.push(l);
+                if i == last_idx { out.push(&new_line); }
             }
-            return Some(out.join("\n") + "\n");
+            return Some(out.join(nl) + nl);
         }
     }
     let mut out = existing.to_string();
-    if !out.is_empty() && !out.ends_with('\n') { out.push('\n'); }
+    if !out.is_empty() && !out.ends_with('\n') { out.push_str(nl); }
     out.push_str(&new_line);
-    out.push('\n');
+    out.push_str(nl);
     Some(out)
 }
 
 fn default_template() -> &'static str {
-    "# [Group/]Label = Path or command [| args] [| admin]\n"
+    "# [Group/]Label = Path or command [| args] [| admin]\r\n"
+}
+
+fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+    let tmp = path.with_extension(format!("txt.{}.tmp", std::process::id()));
+    fs::write(&tmp, text)?;
+    let (src_w, dst_w) = (w(&tmp.to_string_lossy()), w(&path.to_string_lossy()));
+    if unsafe { MoveFileExW(src_w.as_ptr(), dst_w.as_ptr(), MOVEFILE_REPLACE_EXISTING) } != 0 {
+        return Ok(());
+    }
+    let _ = fs::remove_file(&tmp);
+    fs::write(path, text)
 }
 
 fn append_bookmark(path: &Path, group: Option<&str>) -> std::io::Result<()> {
     let Some(cfg) = config_path() else { return Ok(()) };
     if let Some(dir) = cfg.parent() { fs::create_dir_all(dir)?; }
     let existing = fs::read_to_string(&cfg).unwrap_or_else(|_| default_template().to_string());
-    if let Some(updated) = append_bookmark_to_text(&existing, group, path) { fs::write(cfg, updated)?; }
+    if let Some(updated) = append_bookmark_to_text(&existing, group, path) { write_atomic(&cfg, &updated)?; }
     Ok(())
 }
 
@@ -439,9 +451,15 @@ C:\\Windows\\notepad.exe
         let base = "Folders/WinRust = F:\\WinRust\nTools/Notepad = notepad.exe\n";
         assert!(append_bookmark_to_text(base, Some("Folders"), Path::new(r"f:\winrust")).is_none());
         let grouped = append_bookmark_to_text(base, Some("Folders"), Path::new(r"C:\Temp\a=b")).unwrap();
+        assert!(!grouped.contains("\r\n"));
         let lines: Vec<&str> = grouped.lines().collect();
         assert_eq!(lines[1], r"Folders/a_b = C:\Temp\a=b");
         assert_eq!(lines[2], "Tools/Notepad = notepad.exe");
+
+        // Preserves Windows CRLF endings when the existing file uses CRLF
+        let crlf_base = "Folders/WinRust = F:\\WinRust\r\nTools/Notepad = notepad.exe\r\n";
+        let crlf_out = append_bookmark_to_text(crlf_base, Some("Folders"), Path::new(r"C:\Temp\Demo")).unwrap();
+        assert_eq!(crlf_out, "Folders/WinRust = F:\\WinRust\r\nFolders/Demo = C:\\Temp\\Demo\r\nTools/Notepad = notepad.exe\r\n");
     }
 
     #[test]
