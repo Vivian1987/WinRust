@@ -24,7 +24,8 @@ pub enum ItemKind { Folder, File, App }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GotoItem {
-    pub group: Option<String>,
+    /// Nested group path (e.g. `["Work", "MCU"]` for `Work/MCU/Label = Path`), empty for root items.
+    pub group: Vec<String>,
     pub label: String,
     pub target: String,
     pub args: String,
@@ -32,12 +33,19 @@ pub struct GotoItem {
     pub kind: ItemKind,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GotoConfig {
+    /// Explicitly declared empty groups (e.g. `Work/FPGA/` or `[Work/FPGA]`), in file order.
+    pub groups: Vec<Vec<String>>,
+    pub items: Vec<GotoItem>,
+}
+
 #[derive(Clone, Debug)]
 pub enum GotoAction {
     Open(GotoItem),
     CopyTo(PathBuf),
     MoveTo(PathBuf),
-    AddPath { path: PathBuf, group: Option<String> },
+    AddPath { path: PathBuf, group: Vec<String> },
     OpenConfig,
 }
 
@@ -45,6 +53,13 @@ pub enum GotoAction {
 pub struct GotoEntry {
     pub id: u32,
     pub action: GotoAction,
+}
+
+#[derive(Default, Debug)]
+struct GroupNode {
+    name: String,
+    items: Vec<GotoItem>,
+    children: Vec<GroupNode>,
 }
 
 struct MenuAlloc {
@@ -81,22 +96,48 @@ fn glyph_for(kind: ItemKind) -> &'static str {
     match kind { ItemKind::Folder => "\u{E8B7}", ItemKind::File => "\u{E8A5}", ItemKind::App => "\u{E7AC}" }
 }
 
-pub fn parse_config(text: &str) -> Vec<GotoItem> {
-    let mut out = Vec::new();
+fn split_group_segments(s: &str) -> Vec<String> {
+    s.split('/').map(str::trim).filter(|seg| !seg.is_empty()).map(str::to_string).collect()
+}
+
+fn parse_empty_group_line(line: &str) -> Option<Vec<String>> {
+    if let Some(inner) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        if !inner.contains('=') {
+            let segs = split_group_segments(inner);
+            if !segs.is_empty() { return Some(segs); }
+        }
+    }
+    if let Some((lhs, rhs)) = line.split_once('=') {
+        if rhs.trim().is_empty() {
+            let segs = split_group_segments(lhs);
+            if !segs.is_empty() { return Some(segs); }
+        }
+        return None;
+    }
+    if line.ends_with('/') && !line.contains(':') && !line.starts_with(r"\\") && !line.starts_with("//") {
+        let segs = split_group_segments(line);
+        if !segs.is_empty() { return Some(segs); }
+    }
+    None
+}
+
+pub fn parse_config(text: &str) -> GotoConfig {
+    let mut cfg = GotoConfig::default();
     for raw in text.trim_start_matches('\u{feff}').lines() {
         let line = raw.trim();
         if line.is_empty() || line.starts_with('#') || line.starts_with(';') { continue; }
+        if let Some(grp) = parse_empty_group_line(line) {
+            if !cfg.groups.contains(&grp) { cfg.groups.push(grp); }
+            continue;
+        }
         let (group, label, rhs) = if let Some((lhs, rhs)) = line.split_once('=') {
-            let lhs = lhs.trim();
-            let (g, l) = match lhs.split_once('/') {
-                Some((g, l)) if !g.trim().is_empty() && !l.trim().is_empty() => (Some(g.trim().to_string()), l.trim().to_string()),
-                _ => (None, lhs.to_string()),
-            };
-            (g, l, rhs.trim())
+            let mut segs = split_group_segments(lhs);
+            let lbl = segs.pop().unwrap_or_default();
+            (segs, lbl, rhs.trim())
         } else {
             let clean = line.trim_matches('"');
             let lbl = Path::new(clean).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| clean.to_string());
-            (None, lbl, clean)
+            (Vec::new(), lbl, clean)
         };
         let parts: Vec<&str> = rhs.split('|').map(str::trim).collect();
         let target = parts.first().copied().unwrap_or("").trim_matches('"').to_string();
@@ -110,13 +151,39 @@ pub fn parse_config(text: &str) -> Vec<GotoItem> {
         let label = if label.is_empty() {
             Path::new(&target).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| target.clone())
         } else { label };
-        out.push(GotoItem { group, label, target, args, admin, kind });
+        cfg.items.push(GotoItem { group, label, target, args, admin, kind });
     }
-    out
+    cfg
 }
 
-pub fn load_items() -> Vec<GotoItem> {
+pub fn load_config() -> GotoConfig {
     config_path().and_then(|p| fs::read_to_string(p).ok()).map(|s| parse_config(&s)).unwrap_or_default()
+}
+
+fn ensure_group<'a>(mut node: &'a mut GroupNode, path: &[String]) -> &'a mut GroupNode {
+    for seg in path {
+        let idx = match node.children.iter().position(|c| c.name == *seg) {
+            Some(i) => i,
+            None => {
+                node.children.push(GroupNode { name: seg.clone(), ..Default::default() });
+                node.children.len() - 1
+            }
+        };
+        node = &mut node.children[idx];
+    }
+    node
+}
+
+/// Builds a hierarchical group tree preserving every empty group and intermediate folder (never auto-collapsing).
+fn build_tree(cfg: &GotoConfig) -> GroupNode {
+    let mut root = GroupNode::default();
+    for grp in &cfg.groups {
+        ensure_group(&mut root, grp);
+    }
+    for it in &cfg.items {
+        ensure_group(&mut root, &it.group).items.push(it.clone());
+    }
+    root
 }
 
 fn local_drives() -> Vec<PathBuf> {
@@ -163,12 +230,20 @@ fn favorite_folders(custom: &[GotoItem], qa: &[(String, &'static str, PathBuf)])
     };
     for it in custom {
         if it.kind == ItemKind::Folder {
-            let lbl = match &it.group { Some(g) => format!("{g} / {}", it.label), None => it.label.clone() };
+            let lbl = if it.group.is_empty() { it.label.clone() } else { format!("{} / {}", it.group.join(" / "), it.label) };
             push_unique(lbl, PathBuf::from(&it.target));
         }
     }
     for (lbl, _, p) in qa { push_unique(lbl.clone(), p.clone()); }
     out
+}
+
+fn add_here_label(is_cur_dir: bool) -> &'static str {
+    if is_cur_dir {
+        t!("Добавить папку", "Add folder", ja: "このフォルダーを追加", pt: "Adicionar pasta", zh: "添加当前目录", es: "Añadir carpeta", de: "Ordner hinzufügen", fr: "Ajouter ce dossier", tr: "Klasörü ekle", tw: "新增目前資料夾", ko: "현재 폴더 추가")
+    } else {
+        t!("Добавить сюда", "Add here", ja: "ここに追加", pt: "Adicionar aqui", zh: "添加到此", es: "Añadir aquí", de: "Hier hinzufügen", fr: "Ajouter ici", tr: "Buraya ekle", tw: "新增至此", ko: "여기에 추가")
+    }
 }
 
 unsafe fn append_transfer_submenus(sub: HMENU, alloc: &mut MenuAlloc, selection: &[PathBuf], favs: &[(String, PathBuf)]) {
@@ -195,34 +270,42 @@ unsafe fn append_transfer_submenus(sub: HMENU, alloc: &mut MenuAlloc, selection:
     unsafe { menu::sep(sub) };
 }
 
-unsafe fn append_bookmarks(sub: HMENU, alloc: &mut MenuAlloc, custom: &[GotoItem], add_target: Option<&(PathBuf, bool)>) {
-    if custom.is_empty() { return; }
-    let (mut groups, mut ungrouped): (Vec<(String, Vec<&GotoItem>)>, Vec<&GotoItem>) = (Vec::new(), Vec::new());
-    for it in custom {
-        if let Some(g) = &it.group {
-            if let Some((_, list)) = groups.iter_mut().find(|(name, _)| name == g) { list.push(it); }
-            else { groups.push((g.clone(), vec![it])); }
-        } else { ungrouped.push(it); }
-    }
-    for it in &ungrouped {
-        if let Some(id) = alloc.alloc(GotoAction::Open((*it).clone())) { unsafe { menu::item(sub, id, glyph_for(it.kind), &it.label, false) }; }
-    }
-    for (gname, list) in &groups {
-        let gsub = unsafe { CreatePopupMenu() };
-        for it in list {
-            if let Some(id) = alloc.alloc(GotoAction::Open((*it).clone())) { unsafe { menu::item(gsub, id, glyph_for(it.kind), &it.label, false) }; }
+unsafe fn append_group_submenu(parent: HMENU, alloc: &mut MenuAlloc, node: &GroupNode, path: &[String], add_target: Option<&(PathBuf, bool)>) {
+    let gsub = unsafe { CreatePopupMenu() };
+    for it in &node.items {
+        if let Some(id) = alloc.alloc(GotoAction::Open(it.clone())) {
+            unsafe { menu::item(gsub, id, glyph_for(it.kind), &it.label, false) };
         }
-        if let Some((target_path, is_cur_dir)) = add_target {
-            if let Some(id) = alloc.alloc(GotoAction::AddPath { path: target_path.clone(), group: Some(gname.clone()) }) {
-                let lbl = if *is_cur_dir {
-                    t!("Добавить папку", "Add folder", ja: "このフォルダーを追加", pt: "Adicionar pasta", zh: "添加当前目录", es: "Añadir carpeta", de: "Ordner hinzufügen", fr: "Ajouter ce dossier", tr: "Klasörü ekle", tw: "新增目前資料夾", ko: "현재 폴더 추가")
-                } else {
-                    t!("Добавить сюда", "Add here", ja: "ここに追加", pt: "Adicionar aqui", zh: "添加到此", es: "Añadir aquí", de: "Hier hinzufügen", fr: "Ajouter ici", tr: "Buraya ekle", tw: "新增至此", ko: "여기에 추가")
-                };
-                unsafe { menu::sep(gsub); menu::item(gsub, id, "\u{E710}", lbl, false); }
-            }
+    }
+    for child in &node.children {
+        let mut child_path = path.to_vec();
+        child_path.push(child.name.clone());
+        unsafe { append_group_submenu(gsub, alloc, child, &child_path, add_target) };
+    }
+    let has_content = !node.items.is_empty() || !node.children.is_empty();
+    if let Some((target_path, is_cur_dir)) = add_target {
+        if let Some(id) = alloc.alloc(GotoAction::AddPath { path: target_path.clone(), group: path.to_vec() }) {
+            if has_content { unsafe { menu::sep(gsub) }; }
+            unsafe { menu::item(gsub, id, "\u{E710}", add_here_label(*is_cur_dir), false) };
         }
-        unsafe { menu::submenu(sub, "\u{E838}", gname, gsub) };
+    } else if !has_content {
+        let empty_lbl = t!("(Пусто)", "(Empty)", ja: "(空)", pt: "(Vazio)", zh: "(空)", es: "(Vacío)", de: "(Leer)", fr: "(Vide)", tr: "(Boş)", tw: "(空)", ko: "(비어 있음)");
+        unsafe { menu::item_off(gsub, 0, "", empty_lbl) };
+    }
+    unsafe { menu::submenu(parent, "\u{E838}", &node.name, gsub) };
+}
+
+unsafe fn append_bookmarks(sub: HMENU, alloc: &mut MenuAlloc, cfg: &GotoConfig, add_target: Option<&(PathBuf, bool)>) {
+    let tree = build_tree(cfg);
+    if tree.items.is_empty() && tree.children.is_empty() { return; }
+    for it in &tree.items {
+        if let Some(id) = alloc.alloc(GotoAction::Open(it.clone())) {
+            unsafe { menu::item(sub, id, glyph_for(it.kind), &it.label, false) };
+        }
+    }
+    for child in &tree.children {
+        let path = vec![child.name.clone()];
+        unsafe { append_group_submenu(sub, alloc, child, &path, add_target) };
     }
     unsafe { menu::sep(sub) };
 }
@@ -231,7 +314,7 @@ unsafe fn append_quick_access(sub: HMENU, alloc: &mut MenuAlloc, qa: &[(String, 
     if qa.is_empty() { return; }
     let menu_qa = unsafe { CreatePopupMenu() };
     for (lbl, glyph, p) in qa {
-        let item = GotoItem { group: None, label: lbl.clone(), target: p.to_string_lossy().into_owned(), args: String::new(), admin: false, kind: ItemKind::Folder };
+        let item = GotoItem { group: Vec::new(), label: lbl.clone(), target: p.to_string_lossy().into_owned(), args: String::new(), admin: false, kind: ItemKind::Folder };
         if let Some(id) = alloc.alloc(GotoAction::Open(item)) { unsafe { menu::item(menu_qa, id, glyph, lbl, false) }; }
     }
     let lbl = t!("Быстрый доступ", "Quick access", ja: "クイック アクセス", pt: "Acesso rápido", zh: "快速访问", es: "Acceso rápido", de: "Schnellzugriff", fr: "Accès rapide", tr: "Hızlı erişim", tw: "快速存取", ko: "빠른 액세스");
@@ -244,7 +327,7 @@ unsafe fn append_drives(sub: HMENU, alloc: &mut MenuAlloc) {
     let dsub = unsafe { CreatePopupMenu() };
     for d in drives {
         let lbl = d.to_string_lossy().into_owned();
-        let item = GotoItem { group: None, label: lbl.clone(), target: lbl.clone(), args: String::new(), admin: false, kind: ItemKind::Folder };
+        let item = GotoItem { group: Vec::new(), label: lbl.clone(), target: lbl.clone(), args: String::new(), admin: false, kind: ItemKind::Folder };
         if let Some(id) = alloc.alloc(GotoAction::Open(item)) { unsafe { menu::item(dsub, id, "\u{EDA2}", &lbl, false) }; }
     }
     let lbl = t!("Диски", "Drives", ja: "ドライブ", pt: "Unidades", zh: "本地磁盘", es: "Unidades", de: "Laufwerke", fr: "Lecteurs", tr: "Sürücüler", tw: "本機磁碟", ko: "드라이브");
@@ -254,7 +337,7 @@ unsafe fn append_drives(sub: HMENU, alloc: &mut MenuAlloc) {
 unsafe fn append_footer(sub: HMENU, alloc: &mut MenuAlloc, add_target: Option<(PathBuf, bool)>) {
     unsafe { menu::sep(sub) };
     if let Some((target_path, is_cur_dir)) = add_target {
-        if let Some(id) = alloc.alloc(GotoAction::AddPath { path: target_path, group: None }) {
+        if let Some(id) = alloc.alloc(GotoAction::AddPath { path: target_path, group: Vec::new() }) {
             let lbl = if is_cur_dir {
                 t!("Добавить папку", "Add folder", ja: "このフォルダーを追加", pt: "Adicionar pasta", zh: "添加当前目录", es: "Añadir carpeta", de: "Ordner hinzufügen", fr: "Ajouter ce dossier", tr: "Klasörü ekle", tw: "新增目前資料夾", ko: "현재 폴더 추가")
             } else {
@@ -270,9 +353,9 @@ unsafe fn append_footer(sub: HMENU, alloc: &mut MenuAlloc, add_target: Option<(P
 }
 
 pub unsafe fn append_submenu(parent_menu: HMENU, selection: &[PathBuf], cur_dir: Option<&Path>) -> Vec<GotoEntry> {
-    let custom = load_items();
+    let cfg = load_config();
     let qa = quick_access_entries();
-    let favs = favorite_folders(&custom, &qa);
+    let favs = favorite_folders(&cfg.items, &qa);
     let add_target: Option<(PathBuf, bool)> = match selection {
         [single] if single.is_absolute() && !sh::is_portable(single) => Some((single.clone(), false)),
         [] => cur_dir.filter(|d| d.is_dir() && d.is_absolute()).map(|d| (d.to_path_buf(), true)),
@@ -283,7 +366,7 @@ pub unsafe fn append_submenu(parent_menu: HMENU, selection: &[PathBuf], cur_dir:
     let sub = unsafe { CreatePopupMenu() };
     unsafe {
         append_transfer_submenus(sub, &mut alloc, selection, &favs);
-        append_bookmarks(sub, &mut alloc, &custom, add_target.as_ref());
+        append_bookmarks(sub, &mut alloc, &cfg, add_target.as_ref());
         append_quick_access(sub, &mut alloc, &qa);
         append_drives(sub, &mut alloc);
         append_footer(sub, &mut alloc, add_target);
@@ -301,7 +384,7 @@ pub fn execute(h: HWND, id: u32, entries: &[GotoEntry], selection: &[PathBuf]) -
         GotoAction::Open(item) => open_item(h, item),
         GotoAction::CopyTo(dest) => transfer_to(h, selection, dest, false),
         GotoAction::MoveTo(dest) => transfer_to(h, selection, dest, true),
-        GotoAction::AddPath { path, group } => { let _ = append_bookmark(path, group.as_deref()); }
+        GotoAction::AddPath { path, group } => { let _ = append_bookmark(path, group); }
         GotoAction::OpenConfig => open_config_file(h),
     }
     true
@@ -361,18 +444,42 @@ fn sanitize_label(s: &str) -> String {
     s.chars().map(|c| if matches!(c, '=' | '/' | '\r' | '\n') { '_' } else { c }).collect()
 }
 
-pub fn append_bookmark_to_text(existing: &str, group: Option<&str>, path: &Path) -> Option<String> {
+pub fn append_bookmark_to_text(existing: &str, group: &[String], path: &Path) -> Option<String> {
     let target = path.to_string_lossy();
-    let items = parse_config(existing);
-    if items.iter().any(|it| it.group.as_deref() == group && it.target.eq_ignore_ascii_case(&target)) { return None; }
+    let cfg = parse_config(existing);
+    if cfg.items.iter().any(|it| it.group == group && it.target.eq_ignore_ascii_case(&target)) { return None; }
     let raw_label = path.file_name().map(|n| n.to_string_lossy().into_owned()).filter(|s| !s.is_empty()).unwrap_or_else(|| target.to_string());
     let label = sanitize_label(&raw_label);
-    let new_line = match group { Some(g) => format!("{g}/{label} = {target}"), None => format!("{label} = {target}") };
+    let new_line = if group.is_empty() {
+        format!("{label} = {target}")
+    } else {
+        format!("{}/{label} = {target}", group.join("/"))
+    };
     let nl = if existing.contains("\r\n") || !existing.contains('\n') { "\r\n" } else { "\n" };
-    if let Some(g) = group {
-        let prefix = format!("{g}/");
+    if !group.is_empty() {
         let lines: Vec<&str> = existing.lines().collect();
-        if let Some(last_idx) = lines.iter().rposition(|l| l.trim_start().starts_with(&prefix)) {
+        // 1. Replace an explicit empty-group placeholder (`Group/Sub/` or `Group/Sub/ =`) with the new entry
+        if let Some(pos) = lines.iter().position(|l| {
+            let t = l.trim();
+            !t.starts_with('[') && parse_empty_group_line(t).as_deref() == Some(group)
+        }) {
+            let mut out = Vec::with_capacity(lines.len());
+            for (i, &l) in lines.iter().enumerate() {
+                out.push(if i == pos { &new_line } else { l });
+            }
+            return Some(out.join(nl) + nl);
+        }
+        // 2. Otherwise insert right after the last line belonging to this group or its `[Group]` header
+        let anchor = lines.iter().rposition(|l| {
+            let t = l.trim();
+            if t.is_empty() || t.starts_with('#') || t.starts_with(';') { return false; }
+            if parse_empty_group_line(t).as_deref().is_some_and(|g| g.starts_with(group)) { return true; }
+            t.split_once('=').is_some_and(|(lhs, _)| {
+                let segs = split_group_segments(lhs);
+                segs.len() > group.len() && segs.starts_with(group)
+            })
+        });
+        if let Some(last_idx) = anchor {
             let mut out = Vec::with_capacity(lines.len() + 1);
             for (i, &l) in lines.iter().enumerate() {
                 out.push(l);
@@ -389,7 +496,7 @@ pub fn append_bookmark_to_text(existing: &str, group: Option<&str>, path: &Path)
 }
 
 fn default_template() -> &'static str {
-    "# [Group/]Label = Path or command [| args] [| admin]\r\n"
+    "# [Group/Subgroup/]Label = Path or command [| args] [| admin]\r\n# Empty group: Group/  or  Group/Subgroup/\r\n"
 }
 
 fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
@@ -403,7 +510,7 @@ fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
     fs::write(path, text)
 }
 
-fn append_bookmark(path: &Path, group: Option<&str>) -> std::io::Result<()> {
+fn append_bookmark(path: &Path, group: &[String]) -> std::io::Result<()> {
     let Some(cfg) = config_path() else { return Ok(()) };
     if let Some(dir) = cfg.parent() { fs::create_dir_all(dir)?; }
     let existing = fs::read_to_string(&cfg).unwrap_or_else(|_| default_template().to_string());
@@ -426,40 +533,68 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_groups_folders_files_apps_and_admin_flag() {
+    fn parses_nested_groups_empty_groups_and_preserves_intermediate_folders() {
         let txt = "\
 # header
 Projects/WinRust = C:\\Windows
 Tools/Notepad = notepad.exe | -n | admin
+Work/MCU/SmartCar = C:\\Projects\\Car
+Work/FPGA/
+Work/EmptyEq =
+[EmptyRoot]
 Docs/Notes = C:\\demo\\notes.md
 C:\\Windows\\notepad.exe
 ";
-        let items = parse_config(txt);
-        assert_eq!(items.len(), 4);
-        assert_eq!(items[0].group.as_deref(), Some("Projects"));
-        assert_eq!(items[0].kind, ItemKind::Folder);
-        assert_eq!(items[1].group.as_deref(), Some("Tools"));
-        assert_eq!(items[1].kind, ItemKind::App);
-        assert_eq!(items[1].args, "-n");
-        assert!(items[1].admin);
-        assert_eq!(items[2].kind, ItemKind::File);
-        assert_eq!(items[3].kind, ItemKind::App);
+        let cfg = parse_config(txt);
+        assert_eq!(cfg.groups, vec![vec!["Work", "FPGA"], vec!["Work", "EmptyEq"], vec!["EmptyRoot"]]);
+        assert_eq!(cfg.items.len(), 5);
+        assert_eq!(cfg.items[0].group, vec!["Projects"]);
+        assert_eq!(cfg.items[0].kind, ItemKind::Folder);
+        assert_eq!(cfg.items[1].group, vec!["Tools"]);
+        assert_eq!(cfg.items[1].kind, ItemKind::App);
+        assert_eq!(cfg.items[1].args, "-n");
+        assert!(cfg.items[1].admin);
+        assert_eq!(cfg.items[2].group, vec!["Work", "MCU"]);
+        assert_eq!(cfg.items[2].label, "SmartCar");
+        assert_eq!(cfg.items[3].kind, ItemKind::File);
+        assert_eq!(cfg.items[4].kind, ItemKind::App);
+
+        // Tree preserves single-child intermediate folders AND empty groups without collapsing
+        let tree = build_tree(&cfg);
+        let work = tree.children.iter().find(|c| c.name == "Work").unwrap();
+        assert!(work.items.is_empty());
+        assert_eq!(work.children.len(), 3);
+        let mcu = work.children.iter().find(|c| c.name == "MCU").unwrap();
+        assert_eq!(mcu.items.len(), 1);
+        assert_eq!(mcu.items[0].label, "SmartCar");
+        let fpga = work.children.iter().find(|c| c.name == "FPGA").unwrap();
+        assert!(fpga.items.is_empty() && fpga.children.is_empty());
+        assert!(tree.children.iter().any(|c| c.name == "EmptyRoot"));
     }
 
     #[test]
-    fn append_bookmark_skips_duplicates_sanitizes_label_and_groups_tidily() {
+    fn append_bookmark_supports_nested_middle_and_empty_groups_preserving_crlf() {
         let base = "Folders/WinRust = F:\\WinRust\nTools/Notepad = notepad.exe\n";
-        assert!(append_bookmark_to_text(base, Some("Folders"), Path::new(r"f:\winrust")).is_none());
-        let grouped = append_bookmark_to_text(base, Some("Folders"), Path::new(r"C:\Temp\a=b")).unwrap();
+        let folders = vec!["Folders".to_string()];
+        assert!(append_bookmark_to_text(base, &folders, Path::new(r"f:\winrust")).is_none());
+        let grouped = append_bookmark_to_text(base, &folders, Path::new(r"C:\Temp\a=b")).unwrap();
         assert!(!grouped.contains("\r\n"));
         let lines: Vec<&str> = grouped.lines().collect();
         assert_eq!(lines[1], r"Folders/a_b = C:\Temp\a=b");
         assert_eq!(lines[2], "Tools/Notepad = notepad.exe");
 
-        // Preserves Windows CRLF endings when the existing file uses CRLF
-        let crlf_base = "Folders/WinRust = F:\\WinRust\r\nTools/Notepad = notepad.exe\r\n";
-        let crlf_out = append_bookmark_to_text(crlf_base, Some("Folders"), Path::new(r"C:\Temp\Demo")).unwrap();
-        assert_eq!(crlf_out, "Folders/WinRust = F:\\WinRust\r\nFolders/Demo = C:\\Temp\\Demo\r\nTools/Notepad = notepad.exe\r\n");
+        // Adding into an empty group replaces its trailing-slash placeholder while preserving CRLF
+        let crlf_base = "Work/MCU/SmartCar = E:\\Car\r\nWork/FPGA/\r\n";
+        let added_empty = append_bookmark_to_text(crlf_base, &["Work".into(), "FPGA".into()], Path::new(r"E:\Board")).unwrap();
+        assert_eq!(added_empty, "Work/MCU/SmartCar = E:\\Car\r\nWork/FPGA/Board = E:\\Board\r\n");
+
+        // Adding directly into an intermediate folder (Work) when it only holds nested subgroups (including spaces around `/`)
+        let added_mid = append_bookmark_to_text("Work / MCU / SmartCar = E:\\Car\r\nOther = C:\\Other\r\n", &["Work".into()], Path::new(r"E:\Overview")).unwrap();
+        assert_eq!(added_mid, "Work / MCU / SmartCar = E:\\Car\r\nWork/Overview = E:\\Overview\r\nOther = C:\\Other\r\n");
+
+        // Adding into an empty group declared with `Group =` replaces that placeholder
+        let added_eq = append_bookmark_to_text("Work/EmptyEq =\r\n", &["Work".into(), "EmptyEq".into()], Path::new(r"E:\Notes")).unwrap();
+        assert_eq!(added_eq, "Work/EmptyEq/Notes = E:\\Notes\r\n");
     }
 
     #[test]
