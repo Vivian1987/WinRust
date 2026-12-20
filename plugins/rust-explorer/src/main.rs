@@ -56,6 +56,7 @@ mod navigate;
 mod finding;
 mod edits;
 mod clipcue; // the cue on files waiting on the clipboard: cut = dimmed icon, copy = outline (#681)
+mod goto;
 use places::*;
 use desktop::*;
 use listing::*;
