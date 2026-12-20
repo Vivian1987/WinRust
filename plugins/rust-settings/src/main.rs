@@ -3,7 +3,7 @@
 // Pages: Display (resolution, refresh rate, scale, orientation, HDR, night light, arrangement of several displays by dragging), Sound (output/input
 // device, volume, mute, volume per app), Power & storage (battery, power plan, drives, disk cleanup), Network (adapters, Wi-Fi on every adapter:
 // radio, connect with a password or 802.1X user name/password, hidden networks, disconnect/forget on right click; mobile hotspot; VPN; proxy), Bluetooth (radio,
-// airplane mode, paired and nearby devices), Apps (installed programs, uninstall), Windows Update (check, install), Personalization, Right-click menu, About.
+// airplane mode, paired and nearby devices), Apps (installed programs, uninstall), Windows Update (check, install), Personalization, Taskbar, Right-click menu, About.
 // Without `page` (or with a bare ms-settings:, Win+I) it opens the home grid of pages. `page` is a name or an ms-settings: address;
 // anything unknown opens the first page. Esc goes back to the grid and closes from it, Up/Down change the page.
 // A new resolution or refresh rate is temporary until confirmed: Enter keeps it, Esc or 15 s without a key goes back.
@@ -177,6 +177,8 @@ enum Cmd {
     AddVideo,
     ResetColors,
     UiFont,
+    /// The bar's own window with all of its settings.
+    BarSettings,
     ResetUiFont,
     DefaultApps,
     /// Defender's command line tool with these arguments.
@@ -267,15 +269,15 @@ enum Prompt {
 thread_local! { static APP: RefCell<App> = RefCell::new(App::default()) }
 
 /// Words that select each page, in the order of `pages()`.
-const PAGE_KEYS: [&[&str]; 12] = [&["display"], &["sound"], &["power", "battery", "storage"], &["network", "wifi", "ethernet"], &["bluetooth", "airplane"], &["apps"], &["update"], &["personal", "color", "theme"], &["contextmenu", "rightclick"], &["security", "defender"], &["shortcut", "hotkey", "keyboard"], &["about"]];
+const PAGE_KEYS: [&[&str]; 13] = [&["display"], &["sound"], &["power", "battery", "storage"], &["network", "wifi", "ethernet"], &["bluetooth", "airplane"], &["apps"], &["update"], &["personal", "color", "theme"], &["taskbar"], &["contextmenu", "rightclick"], &["security", "defender"], &["shortcut", "hotkey", "keyboard"], &["about"]];
 
 const NET_PAGE: usize = 3;
 const BT_PAGE: usize = 4;
 const APPS_PAGE: usize = 5;
 const WU_PAGE: usize = 6;
-const MENU_PAGE: usize = 8;
-const SECURITY_PAGE: usize = 9;
-const SHORTCUTS_PAGE: usize = 10;
+const MENU_PAGE: usize = 9;
+const SECURITY_PAGE: usize = 10;
+const SHORTCUTS_PAGE: usize = 11;
 
 thread_local! { static EXPANDED: RefCell<Option<String>> = const { RefCell::new(None) } } // the adapter whose details show
 thread_local! { static RADIO: std::cell::Cell<Option<(bool, bool)>> = const { std::cell::Cell::new(None) } }
@@ -300,7 +302,7 @@ struct Theme {
 use winrust_common::style::rgb;
 
 /// Icon and tile colour of each page, in the order of `pages()` (the coloured squares of macOS' System Settings).
-const ICONS: [(&str, u32); 12] = [
+const ICONS: [(&str, u32); 13] = [
     ("\u{E7F4}", rgb(10, 132, 255)),
     ("\u{E767}", rgb(255, 55, 95)),
     ("\u{E7E8}", rgb(48, 209, 88)),
@@ -309,6 +311,7 @@ const ICONS: [(&str, u32); 12] = [
     ("\u{E71D}", rgb(255, 159, 10)),
     ("\u{E895}", rgb(52, 199, 89)),
     ("\u{E771}", rgb(191, 90, 242)),
+    ("\u{E90E}", rgb(94, 92, 230)),
     ("\u{E8FD}", rgb(255, 159, 10)),
     ("\u{E83D}", rgb(48, 176, 199)),
     ("\u{E765}", rgb(50, 173, 230)),
@@ -727,7 +730,9 @@ mod tests {
         assert_eq!(os_name("Windows 10 Pro", 26100), "Windows 11 Pro");
         assert_eq!(os_name("Windows 10 Pro", 19045), "Windows 10 Pro");
         assert_eq!(gb(16 << 30), "16.0 GB");
-        assert_eq!((page_for("ms-settings:about"), page_for("more"), page_for("ms-settings:display"), page_for("")), (11, 0, 0, 0));
+        assert_eq!((page_for("ms-settings:about"), page_for("more"), page_for("ms-settings:display"), page_for("")), (12, 0, 0, 0));
+        assert_eq!((page_for("ms-settings:taskbar"), page_for("contextmenu")), (8, MENU_PAGE));
+        const { assert!(glyphs::GLYPHS.len() == PAGE_KEYS.len() && ICONS.len() == PAGE_KEYS.len()) };
         assert_eq!(page_for("ms-settings:windowsdefender"), SECURITY_PAGE);
         assert_eq!(page_for("ms-settings:shortcuts"), SHORTCUTS_PAGE);
         assert_eq!((page_for("ms-settings:sound"), page_for("ms-settings:personalization-colors")), (1, 7));

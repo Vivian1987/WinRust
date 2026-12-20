@@ -11,7 +11,7 @@ The taskbar replacement. `main.rs` holds types, shared state, the window procedu
 | `appmenu.rs` | the right click menu of a button and moving the bar between monitors. |
 | `apps.rs` | programs, shortcuts, package ids and their icons. |
 | `buttons.rs` | the window list, the buttons, their order, layout and hit testing. |
-| `clip.rs` | Win+Shift+S: interactive snip overlay (Region/Window/Full), inline annotations (Pen/Box/Arrow/Blur), Pin, Edit, Save, Copy. |
+| `clip.rs` | Win+Shift+S: interactive snip overlay (Region/Window/Full), inline annotations (Pen/Box/Arrow/Blur), Pin, Edit, Save, Copy. The region is taken as the button comes up, as in Windows; `topbar-shot-markup.txt` = 1 keeps it open for the tools first. |
 | `clip/ui.rs` | Pure layout, hit-testing, and geometry for the snip overlay (host-tested). |
 | `clock.rs` | clock texts, their settings, and the Discord badge. |
 | `discord.rs` | Discord's unread count, read from its window title ("(3) Discord \| Friends"). Under Explorer the app's own ove |
@@ -53,7 +53,8 @@ The taskbar replacement. `main.rs` holds types, shared state, the window procedu
 | `run.rs` | the keyboard hook and the Win-key shortcuts |
 | `second.rs` | a bar on every other monitor (#124), like Windows 11's: Start, the same pins and windows, the clock, and the t |
 | `settings.rs` | the bar's settings window (the gear, "Bar settings" in the bar's right-click menu): sections on the left, the |
-| `shot.rs` | PrtSc screenshots without Explorer |
+| `shot.rs` | PrtSc screenshots without Explorer, and the notice of a picture just taken (its picture in the corner, a click opens the editor) |
+| `toast.rs` | Notices in the corner of the screen as Windows shows them: a screenshot, a reminder that fell due. They never take the focus and wait while a game has the screen to itself. |
 | `slider.rs` | The quick-panel sliders' arithmetic, on its own so the rules can be tested without Windows. / The brightness a |
 | `snap.rs` | snapping, sticking and tiling windows. |
 | `snip.rs` | which capture hotkey the bar takes for itself |

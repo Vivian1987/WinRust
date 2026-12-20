@@ -191,6 +191,13 @@ pub(super) unsafe fn lnk_icon(lnk: &[u16], target: &str) -> HICON {
     icon
 }
 
+/// The icon of Rust Explorer (`exe`), on its pin and for its windows: the one the user chose.
+pub(super) unsafe fn manager_icon(exe: &str) -> HICON {
+    let (file, index) = winrust_common::icons::explorer_source(exe);
+    let ic = relaunch_icon(&format!("{file},{index}"), icon_px());
+    if ic.is_null() { lnk_icon(&wide(exe), exe) } else { ic }
+}
+
 /// Icon of a Store (MSIX) app's exe, from its app id: the exe itself (WhatsApp.Root.exe) may embed none and the shell then
 /// gives a blank one. Null if `exe` is not inside a package folder or no app id matches.
 pub(super) unsafe fn msix_exe_icon(exe: &str) -> HICON {
@@ -286,7 +293,7 @@ pub(super) unsafe fn reload_icons() {
     mac::forget_icons();
     PINS.with_borrow_mut(|pins| {
         for pin in pins.iter_mut() {
-            let icon = lnk_icon(&pin.lnk, &pin.target);
+            let icon = if pin.file_manager { manager_icon(&pin.target) } else { lnk_icon(&pin.lnk, &pin.target) };
             if !pin.icon.is_null() { DestroyIcon(pin.icon); }
             pin.icon = icon;
         }
@@ -450,6 +457,9 @@ pub(super) unsafe fn win_icon(w: HWND, aumid: &str) -> HICON {
         }
     }
     let exe = exe_of(w);
+    if file_manager::window(w, &exe) {
+        return EXE_ICONS.with_borrow_mut(|m| *m.entry("manager:".into()).or_insert_with(|| manager_icon(&exe)));
+    }
     let own = |w| {
         let i = icon_of(w);
         if i.is_null() { LoadIconW(null_mut(), IDI_APPLICATION) } else { i } // never a blank button (#91)

@@ -3,7 +3,7 @@
 
 use super::*;
 
-static VOL_OSD_PENDING: AtomicBool = AtomicBool::new(false);
+use winrust_common::choices::{self, Choice};
 
 thread_local! {
     pub(super) static TIPWND: Cell<HWND> = const { Cell::new(null_mut()) };
@@ -316,10 +316,6 @@ pub(super) unsafe fn tip_font() -> HFONT {
     CreateFontW(-sc(12), 0, 0, 0, if mac() { 500 } else { 400 }, 0, 0, 0, 1, 0, 0, 5, 0, wide(ui_face()).as_ptr())
 }
 
-pub(crate) fn request_vol_osd() {
-    VOL_OSD_PENDING.store(true, Relaxed);
-}
-
 /// Speaker glyph for the volume OSD pill.
 pub(crate) fn vol_osd_glyph(vol: i32, muted: bool) -> &'static str {
     if muted || vol <= 0 {
@@ -356,10 +352,13 @@ pub(crate) fn vol_osd_pos(
     bar_top_y: i32,
     gap: i32,
     bottom_margin: i32,
+    place: u8,
 ) -> (i32, i32) {
-    let x = ((screen_w - osd_w) / 2).max(0);
+    let x = if place == choices::PLACE_CORNER { screen_w - osd_w - gap } else { (screen_w - osd_w) / 2 }.max(0);
     let max_y = (screen_h - osd_h - gap).max(0);
-    let y = if at_bottom_bar && bar_visible {
+    let y = if place == choices::PLACE_TOP {
+        bottom_margin.min(max_y)
+    } else if at_bottom_bar && bar_visible {
         (bar_top_y - osd_h - gap).clamp(gap.min(max_y), max_y)
     } else {
         (screen_h - osd_h - bottom_margin).max(0)
@@ -367,7 +366,17 @@ pub(crate) fn vol_osd_pos(
     (x, y)
 }
 
+/// How wide the volume display is in its style, logical px.
+fn vol_osd_width(style: u8) -> i32 {
+    match style {
+        choices::VOL_LEVEL => 214,
+        choices::VOL_NUMBER => 112,
+        _ => 250,
+    }
+}
+
 unsafe fn paint_vol_osd_content(dc: HDC, w: i32, h: i32) {
+    let show = Choice::VolumeStyle.get();
     let (vol, muted) = VOL.get();
     let vol = vol.max(0);
     let f_glyph = CreateFontW(
@@ -381,7 +390,18 @@ unsafe fn paint_vol_osd_content(dc: HDC, w: i32, h: i32) {
     SelectObject(dc, of);
     DeleteObject(f_glyph);
 
-    let (left, right, mid) = (sc(52), w - sc(22), h / 2);
+    if show != choices::VOL_LEVEL {
+        let f_num = CreateFontW(-sc(13), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, wide(ui_face()).as_ptr());
+        let of = SelectObject(dc, f_num);
+        text(dc, &format!("{}%", vol.min(100)), RECT { left: w - sc(62), top: 0, right: w - sc(16), bottom: h }, if muted { pal().dim } else { pal().text }, DT_RIGHT);
+        SelectObject(dc, of);
+        DeleteObject(f_num);
+    }
+    if show == choices::VOL_NUMBER {
+        return;
+    }
+
+    let (left, right, mid) = (sc(52), w - sc(if show == choices::VOL_LEVEL { 20 } else { 68 }), h / 2);
     let th = sc(2).max(1);
     let track_h = 2 * th;
     let track_rc = RECT { left, top: mid - th, right, bottom: mid + th };
@@ -970,14 +990,70 @@ unsafe fn tip_suppressed() -> bool {
     (!bar.is_null() && fullscreen_now(bar)) || quns_fullscreen()
 }
 
+/// The volume changed by a key or the wheel: shows it the way the user chose, for a moment. Every change comes through
+/// here: a flag the first of two quick key presses used up left the second with the small label at the bar's end.
+pub(super) unsafe fn show_volume(bar: HWND) {
+    KillTimer(bar, 2);
+    let shown = match Choice::VolumeStyle.get() {
+        choices::VOL_OFF => return,
+        choices::VOL_LABEL => show_tip(vol_tip(), tip_cx(&bar_layout(bar), VOL_I), false),
+        _ => show_vol_osd(),
+    };
+    if shown {
+        SetTimer(bar, 6, 1200, None);
+    }
+}
+
+/// The volume display of its own. Returns false when suppressed.
+unsafe fn show_vol_osd() -> bool {
+    let tw = TIPWND.get();
+    if tw.is_null() || tip_suppressed() {
+        return false;
+    }
+    if opt(Opt::Island) != 0 && opt(Opt::IslandQuiet) == 0 {
+        return false; // Dynamic Island HUD already shows volume changes
+    }
+    shot::forget_notice();
+    liquid::forget(tw);
+    TIP_VOL_OSD.set(true);
+    let (w, h) = (sc(vol_osd_width(Choice::VolumeStyle.get())), sc(52));
+    if mac() {
+        SetWindowRgn(tw, null_mut(), 1);
+    } else {
+        SetWindowRgn(tw, CreateRoundRectRgn(0, 0, w + 1, h + 1, rr(16), rr(16)), 1);
+    }
+    mac_glass(tw);
+    let bar = BAR.load(Relaxed) as HWND;
+    let at_bottom_bar = !vert() && !at_top();
+    let bar_visible = !bar.is_null()
+        && IsWindowVisible(bar) != 0
+        && (!mac_dock() || BAR_P.get() > 0.0)
+        && bar_off() < bar_h();
+    let place = Choice::VolumePlace.get();
+    // in the corner it stays clear of a bar at the side
+    let mut work: RECT = zeroed();
+    let right = if place == choices::PLACE_CORNER && SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut work as *mut RECT as _, 0) != 0 { work.right } else { GetSystemMetrics(SM_CXSCREEN) };
+    let (x, y) = vol_osd_pos(
+        right,
+        GetSystemMetrics(SM_CYSCREEN),
+        w,
+        h,
+        at_bottom_bar,
+        bar_visible,
+        bar_top() + bar_off(),
+        sc(12),
+        sc(48) + if place == choices::PLACE_TOP && at_top() && bar_visible { bar_h() } else { 0 },
+        place,
+    );
+    SetWindowPos(tw, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    InvalidateRect(tw, null(), 0);
+    true
+}
+
 /// Shows `s` in a small rounded popup above the bar, centered on screen x `cx`. `buttons`: the screenshot
 /// notice's bar instead — the picture, its time and size, and Copy / Edit / folder / ×. Returns false when
 /// suppressed or empty.
 pub(super) unsafe fn show_tip(s: String, cx: i32, buttons: bool) -> bool {
-    let osd = VOL_OSD_PENDING.load(Relaxed) && s == vol_tip() && !buttons;
-    if osd {
-        VOL_OSD_PENDING.store(false, Relaxed);
-    }
     let tw = TIPWND.get();
     if tw.is_null() || tip_suppressed() {
         return false;
@@ -987,41 +1063,6 @@ pub(super) unsafe fn show_tip(s: String, cx: i32, buttons: bool) -> bool {
     }
     if s.is_empty() {
         return false;
-    }
-    if osd {
-        if opt(Opt::Island) != 0 && opt(Opt::IslandQuiet) == 0 {
-            return false; // Dynamic Island HUD already shows volume changes
-        }
-        shot::forget_notice();
-        liquid::forget(tw);
-        TIP_VOL_OSD.set(true);
-        let (w, h) = (sc(204), sc(52));
-        if mac() {
-            SetWindowRgn(tw, null_mut(), 1);
-        } else {
-            SetWindowRgn(tw, CreateRoundRectRgn(0, 0, w + 1, h + 1, rr(16), rr(16)), 1);
-        }
-        mac_glass(tw);
-        let bar = BAR.load(Relaxed) as HWND;
-        let at_bottom_bar = !vert() && !at_top();
-        let bar_visible = !bar.is_null()
-            && IsWindowVisible(bar) != 0
-            && (!mac_dock() || BAR_P.get() > 0.0)
-            && bar_off() < bar_h();
-        let (x, y) = vol_osd_pos(
-            GetSystemMetrics(SM_CXSCREEN),
-            GetSystemMetrics(SM_CYSCREEN),
-            w,
-            h,
-            at_bottom_bar,
-            bar_visible,
-            bar_top() + bar_off(),
-            sc(12),
-            sc(48),
-        );
-        SetWindowPos(tw, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        InvalidateRect(tw, null(), 0);
-        return true;
     }
     liquid::forget(tw);
     TIP_VOL_OSD.set(false);
@@ -1123,7 +1164,7 @@ pub(super) unsafe fn hide_tip(bar: HWND) {
 
 #[cfg(test)]
 mod vol_osd_tests {
-    use super::{vol_osd_fill_width, vol_osd_glyph, vol_osd_pos};
+    use super::{choices, vol_osd_fill_width, vol_osd_glyph, vol_osd_pos};
 
     #[test]
     fn speaker_glyph_matches_level_and_mute() {
@@ -1150,9 +1191,11 @@ mod vol_osd_tests {
 
     #[test]
     fn osd_pos_centers_above_bottom_bar_or_screen_edge() {
-        assert_eq!(vol_osd_pos(1920, 1080, 204, 52, true, true, 1032, 12, 48), (858, 968));
-        assert_eq!(vol_osd_pos(1920, 1080, 204, 52, false, true, 0, 12, 48), (858, 980));
-        assert_eq!(vol_osd_pos(1920, 1080, 204, 52, true, false, 1080, 12, 48), (858, 980));
-        assert_eq!(vol_osd_pos(160, 100, 204, 52, false, false, 0, 12, 48), (0, 0));
+        assert_eq!(vol_osd_pos(1920, 1080, 204, 52, true, true, 1032, 12, 48, 0), (858, 968));
+        assert_eq!(vol_osd_pos(1920, 1080, 204, 52, false, true, 0, 12, 48, 0), (858, 980));
+        assert_eq!(vol_osd_pos(1920, 1080, 204, 52, true, false, 1080, 12, 48, 0), (858, 980));
+        assert_eq!(vol_osd_pos(160, 100, 204, 52, false, false, 0, 12, 48, 0), (0, 0));
+        assert_eq!(vol_osd_pos(1920, 1080, 204, 52, true, true, 1032, 12, 48, choices::PLACE_TOP), (858, 48));
+        assert_eq!(vol_osd_pos(1920, 1080, 204, 52, true, true, 1032, 12, 48, choices::PLACE_CORNER), (1704, 968));
     }
 }

@@ -148,6 +148,7 @@ pub(super) unsafe fn on_lbuttondown(hwnd: HWND, lp: LPARAM) -> LRESULT {
                 if sys::set_hkcu_dword(k, n, v) {
                     if k == PERSONALIZE {
                         sys::announce_theme();
+                        winrust_common::style::broadcast(); // the bar runs elevated and may not get Windows' own message
                     } else if k == ext::INET {
                         ext::proxy_changed();
                     }

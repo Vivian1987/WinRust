@@ -51,7 +51,6 @@ pub(crate) unsafe fn notice(bar: HWND) {
         Done::Unavailable => t!("Распознавание текста Windows недоступно: не установлен языковой пакет OCR", "Windows text recognition is not available: no OCR language pack is installed", ja: "Windows のテキスト認識を利用できません: OCR 言語パックがインストールされていません", pt: "O reconhecimento de texto do Windows não está disponível: nenhum pacote de idioma de OCR está instalado", zh: "Windows 文本识别不可用：未安装 OCR 语言包", es: "El reconocimiento de texto de Windows no está disponible: no hay ningún paquete de idioma de OCR instalado", de: "Die Texterkennung von Windows ist nicht verfügbar: Es ist kein OCR-Sprachpaket installiert", fr: "La reconnaissance de texte de Windows n’est pas disponible : aucun module linguistique OCR n’est installé", tr: "Windows metin tanıma kullanılamıyor: OCR dil paketi yüklü değil", tw: "Windows 文字辨識無法使用：未安裝 OCR 語言套件").to_string(),
         Done::Failed(e) => tf!("Не удалось распознать текст: {e}", "Could not read the text: {e}", ja: "テキストを認識できませんでした: {e}", pt: "Não foi possível ler o texto: {e}", zh: "无法识别文本：{e}", es: "No se pudo leer el texto: {e}", de: "Der Text konnte nicht gelesen werden: {e}", fr: "Impossible de lire le texte : {e}", tr: "Metin okunamadı: {e}", tw: "無法辨識文字：{e}"),
     };
-    crate::shot::forget_notice(); // the tip is no picture notice: a click on it opens nothing
     crate::shot::say(bar, msg);
 }
 

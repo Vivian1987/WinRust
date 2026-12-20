@@ -19,6 +19,7 @@ use bt::*;
 pub(crate) use radio::brightness_fast; // the island reads it for its readout
 use start_pins_ui::*;
 use calendar::*;
+pub(crate) use calendar::month_len;
 use tiles::*;
 pub(crate) use menus::*;
 use menus::app_menu; // ours, not the bar's of the same name
@@ -70,6 +71,8 @@ enum Act {
     CalNext,
     CalToday,
     CalDay(i32), // a day of the shown month: the reminders below are for it
+    CalNear(i32, i32), // a grey day of the month before (-1) or after (1)
+    RemField, // the reminder's text field
     RemAdd,
     RemDel(usize), // the picked day's reminder, by row
     Note(u32), // dismiss this notification
@@ -188,6 +191,7 @@ const WIFI_CHANGED: u32 = WM_APP + 2;
 const BRIGHTNESS_CHANGED: u32 = WM_APP + 3;
 const RADIOS_CHANGED: u32 = WM_APP + 4;
 const BT_CHANGED: u32 = WM_APP + 5;
+const CAL_FRAME: u32 = WM_APP + 6; // the next frame of the month on its way
 static BT_NOTE: Mutex<Option<String>> = Mutex::new(None);
 static READ_TARGET: AtomicIsize = AtomicIsize::new(0);
 /// The names apps go by in the Start menu, once load_apps has read it: by exe path and by store app id (both lower case).
@@ -221,7 +225,13 @@ thread_local! {
     static DEACT: Cell<(Option<Kind>, u64)> = const { Cell::new((None, 0)) }; // panel closed by losing focus, and when
     static CAL: Cell<(i32, i32)> = const { Cell::new((2026, 1)) };
     static SELDAY: Cell<(i32, i32, i32)> = const { Cell::new((0, 0, 0)) }; // the day clicked in the month; 0 = today
-    static REM_TEXT: RefCell<String> = const { RefCell::new(String::new()) }; // the reminder being typed
+    static REM_FOCUS: Cell<bool> = const { Cell::new(false) }; // the reminder field has the caret; its text is QUERY, as Start's search
+    static CAL_POS: Cell<f64> = const { Cell::new(0.0) }; // the week at the top of the month grid, on its way to the shown month's first
+    static CAL_AT: Cell<Option<std::time::Instant>> = const { Cell::new(None) }; // the last frame on that way; None: it has arrived
+    static CAL_WAS: Cell<((i32, i32), Option<std::time::Instant>)> = const { Cell::new(((0, 0), None)) }; // the month shown before, and when it gave way
+    static CAL_ASKED: Cell<bool> = const { Cell::new(false) }; // a CAL_FRAME is on its way already: two would halve the pace
+    static CAL_PART: Cell<bool> = const { Cell::new(false) }; // only the month grid is painted: a frame of its way
+    static CAL_WHEEL: Cell<i32> = const { Cell::new(0) }; // wheel movement not yet a whole notch (touchpads send small steps)
     static REM_PAST: Cell<bool> = const { Cell::new(false) }; // the last Add was refused: that time has passed
     static NETS: RefCell<Vec<Net>> = const { RefCell::new(Vec::new()) };
     static CONN: RefCell<Option<Conn>> = const { RefCell::new(None) };
@@ -468,7 +478,7 @@ pub fn month_only() -> bool {
 }
 
 pub fn has_text_input() -> bool {
-    matches!(FLY.get(), Some(Kind::Start)) || FLY.get() == Some(Kind::Wifi) && PASS.with_borrow(|pass| pass.is_some())
+    matches!(FLY.get(), Some(Kind::Start)) || FLY.get() == Some(Kind::Cal) && !CAL_MINI.get() || FLY.get() == Some(Kind::Wifi) && PASS.with_borrow(|pass| pass.is_some())
 }
 
 pub fn any_open() -> bool {
@@ -632,9 +642,11 @@ fn rects(k: Kind) -> Vec<(RECT, Act)> {
                 let (col, row) = ((first + d - 1) % 7, (first + d - 1) / 7);
                 (rm(18 + 42 * col, 84 + 40 * row, 60 + 42 * col, 120 + 40 * row), Act::CalDay(d))
             }));
+            v.extend(near_days(y, m).into_iter().map(|(cell, side, d)| (cal_cell(cell), Act::CalNear(side, d))));
             if CAL_MINI.get() {
                 return v; // the month alone: no reminders, no notifications under it
             }
+            v.push((rem_input(w), Act::RemField));
             v.push((rem_add(w), Act::RemAdd));
             v.extend((0..crate::rem::on_day(pick_day()).len().min(REM_ROWS)).map(|i| (rem_del(w, i as i32), Act::RemDel(i))));
             if let Some(list) = crate::notif::LIST.lock().unwrap().as_ref().filter(|l| !l.is_empty()) {
@@ -1164,7 +1176,9 @@ fn open_panel(k: Kind, catalog: Option<std::thread::JoinHandle<()>>) {
             CAL.set((t.wYear as i32, t.wMonth as i32));
         }
         SELDAY.set((0, 0, 0)); // each opening starts on today
-        REM_TEXT.set(String::new());
+        REM_FOCUS.set(false);
+        cal_rest();
+        CAL_WHEEL.set(0);
         REM_PAST.set(false);
         match k {
             Kind::Wifi => {
@@ -1574,26 +1588,31 @@ unsafe fn run_act(a: Act, rect: RECT, x: i32) {
             }
         }
         Act::CalPrev | Act::CalNext => {
-            let (mut y, mut m) = CAL.get();
-            m += if a == Act::CalNext { 1 } else { -1 };
-            (y, m) = if m < 1 { (y - 1, 12) } else if m > 12 { (y + 1, 1) } else { (y, m) };
-            CAL.set((y, m));
+            cal_turn(if a == Act::CalNext { 1 } else { -1 });
+        }
+        Act::CalNear(side, d) => {
+            cal_turn(side);
+            let (y, m) = CAL.get();
+            SELDAY.set((y, m, d));
         }
         Act::Note(id) => crate::notif::dismiss(id),
         Act::NoteOpen(id) => crate::notif::open(id),
         Act::NoteClear => crate::notif::clear(),
         Act::CalToday => {
             let t = display_now();
-            CAL.set((t.wYear as i32, t.wMonth as i32));
+            let (y, m) = CAL.get();
+            cal_turn(t.wYear as i32 * 12 + t.wMonth as i32 - (y * 12 + m));
             SELDAY.set((0, 0, 0));
         }
         Act::CalDay(d) => {
             let (y, m) = CAL.get();
             SELDAY.set((y, m, d));
         }
+        Act::RemField => rem_focus(FH.get(), Some(x)),
         Act::RemAdd => {
             REM_PAST.set(false);
             rem_commit();
+            rem_focus(FH.get(), None); // nothing typed yet: the button leads to the field
         }
         Act::RemDel(i) => {
             if let Some(r) = crate::rem::on_day(pick_day()).get(i) {
@@ -2265,7 +2284,7 @@ unsafe fn proc_at(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         return DefWindowProcW(hw, msg, wp, lp); // ghost or a window still being created
     }
     let Some(k) = FLY.get() else { return DefWindowProcW(hw, msg, wp, lp) };
-    if k == Kind::Start && GROUP_RENAME.with_borrow(|r| r.is_none())
+    if (k == Kind::Start && GROUP_RENAME.with_borrow(|r| r.is_none()) || k == Kind::Cal && !CAL_MINI.get())
         && let Some(result) = ime::message(hw, msg, wp, lp)
     {
         return result;
@@ -2297,6 +2316,11 @@ unsafe fn proc_at(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             InvalidateRect(hw, null(), 0);
         }
         WM_PAINT => paint(hw, k),
+        CAL_FRAME => {
+            CAL_ASKED.set(false);
+            windows_sys::Win32::Graphics::Dwm::DwmFlush(); // the screen's own pace, not a timer's
+            InvalidateRect(hw, &cal_area(), 0);
+        }
         WM_ERASEBKGND => return 1,
         WM_APP_ICON => {
             if !ICON_WAIT.replace(true) {
@@ -2546,11 +2570,39 @@ unsafe fn proc_at(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     clear_tile_glide();
                     InvalidateRect(hw, null(), 0);
                 }
+            } else if k == Kind::Cal {
+                // the months, as in Windows: up is the month before
+                let (months, rest) = notches(CAL_WHEEL.get() + (wp >> 16) as i16 as i32);
+                CAL_WHEEL.set(rest);
+                if months != 0 {
+                    cal_turn(-months);
+                    OVER.set(act_at_pointer(hw, k));
+                    InvalidateRect(hw, null(), 0);
+                }
             }
         }
+        WM_SETCURSOR if k == Kind::Cal && OVER.get() == Some(Act::RemField) && lp as u16 as u32 == HTCLIENT => {
+            SetCursor(LoadCursorW(null_mut(), IDC_IBEAM));
+            return 1;
+        }
+        WM_KEYDOWN if k == Kind::Cal && matches!(wp as u16, VK_PRIOR | VK_NEXT) => {
+            cal_turn(if wp as u16 == VK_NEXT { 1 } else { -1 });
+            InvalidateRect(hw, null(), 0);
+        }
+        WM_KEYDOWN if k == Kind::Cal && !CAL_MINI.get() && matches!(wp as u16, VK_LEFT | VK_RIGHT | VK_HOME | VK_END | VK_DELETE) => {
+            if ime::composing() {
+                return DefWindowProcW(hw, msg, wp, lp);
+            }
+            ime::query_key(wp as u16);
+            rem_focus(hw, None);
+            InvalidateRect(hw, null(), 0);
+        }
         WM_KEYDOWN if wp as u16 == VK_ESCAPE => {
-            if k == Kind::Cal && REM_TEXT.with_borrow(|t| !t.is_empty()) {
-                REM_TEXT.set(String::new()); // Esc clears the field first, the next one closes
+            if k == Kind::Cal && QUERY.with_borrow(|t| !t.is_empty()) {
+                QUERY.set(String::new()); // Esc clears the field first, the next one closes
+                ime::reset_query_caret();
+                SELALL.set(false);
+                REM_PAST.set(false);
             } else if k == Kind::Start && OPEN_PIN_GROUP.get().is_some() {
                 close_pin_group(hw, false); // Esc closes the group pop-up (and cancels any rename)
             } else if CTX.with_borrow(|c| c.is_some()) {
@@ -2626,9 +2678,11 @@ unsafe fn proc_at(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 REM_PAST.set(false);
                 match c {
                     13 => rem_commit(),
-                    8 => _ = REM_TEXT.with_borrow_mut(|t| t.pop()),
-                    _ => if let Some(ch) = char::from_u32(c).filter(|_| c >= 32) { REM_TEXT.with_borrow_mut(|t| if t.chars().count() < 80 { t.push(ch) }) },
+                    22 => ime::paste(&crate::hist::get_text_capped(hw, REM_MAX).unwrap_or_default()), // Ctrl+V
+                    _ => _ = ime::query_char(c),
                 }
+                rem_trim();
+                rem_focus(hw, None);
             } else if k == Kind::Start && GROUP_RENAME.with_borrow(|r| r.is_some()) {
                 handle_group_rename_char(hw, c);
             } else if k == Kind::Wifi && PASS.with_borrow(|p| p.is_some()) {
@@ -2945,6 +2999,54 @@ mod tests {
             FH.set(null_mut());
             FLY.set(None);
             DestroyWindow(hwnd);
+        }
+    }
+
+    /// The calendar as it is used: wheel, click into the field, type, add. With OXID_SHOTS set, pictures go to that folder.
+    #[test]
+    fn the_calendar_scrolls_and_takes_a_reminder() {
+        use super::*;
+        unsafe {
+            init(GetModuleHandleW(null()));
+            toggle(Kind::Cal);
+            let hw = FH.get();
+            assert!(is_open(Kind::Cal) && !hw.is_null());
+            let snap = |name: &str| if let Some(dir) = std::env::var_os("OXID_SHOTS") {
+                SetLayeredWindowAttributes(hw, 0, 255, LWA_ALPHA);
+                crate::shot::snap(hw, &std::path::Path::new(&dir).join(name));
+            };
+            snap("cal-1-open.png");
+            let start = CAL.get();
+            proc(hw, WM_MOUSEWHEEL, ((-120i16 as u16 as usize) << 16) as WPARAM, 0);
+            assert_eq!(CAL.get().0 * 12 + CAL.get().1, start.0 * 12 + start.1 + 1, "down: the next month");
+            let target = CAL_POS.get();
+            assert!(CAL_AT.get().is_some(), "it moves there");
+            CAL_POS.set(target + 1.4);
+            snap("cal-2-sliding.png");
+            cal_rest();
+            let (rc, _) = rects(Kind::Cal).into_iter().find(|(_, a)| *a == Act::CalDay(17)).unwrap();
+            let click = |rc: RECT| proc(hw, WM_LBUTTONDOWN, 1, ((((rc.top + rc.bottom) / 2) << 16) | ((rc.left + rc.right) / 2)) as LPARAM);
+            click(rc);
+            assert_eq!(pick_day(), (CAL.get().0, CAL.get().1, 17));
+            click(rem_input(size(Kind::Cal).0));
+            assert!(REM_FOCUS.get());
+            snap("cal-3-empty-field.png");
+            "15:30 Мама\u{8}а".chars().for_each(|c| _ = proc(hw, WM_CHAR, c as usize, 0));
+            assert_eq!(QUERY.with_borrow(|q| q.clone()), "15:30 Мама");
+            proc(hw, WM_KEYDOWN, VK_HOME as usize, 0);
+            proc(hw, WM_CHAR, '1' as usize, 0);
+            proc(hw, WM_CHAR, 8, 0);
+            proc(hw, WM_KEYDOWN, VK_END as usize, 0);
+            snap("cal-4-typed.png");
+            let day = pick_day();
+            proc(hw, WM_CHAR, 13, 0);
+            assert_eq!(crate::rem::on_day(day).last().map(|r| (r.at.3, r.at.4, r.text.clone())), Some((15, 30, "Мама".into())));
+            assert!(QUERY.with_borrow(|q| q.is_empty()) && REM_FOCUS.get(), "ready for the next one");
+            snap("cal-5-added.png");
+            crate::rem::on_day(day).iter().filter(|r| r.text == "Мама").for_each(crate::rem::remove);
+            proc(hw, WM_MOUSEWHEEL, (120usize) << 16, 0);
+            assert_eq!(CAL.get(), start);
+            close_now();
         }
     }
 

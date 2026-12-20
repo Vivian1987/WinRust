@@ -3,7 +3,7 @@
 use std::{
     io,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering::Relaxed},
+    sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering::Relaxed},
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{HWND_BROADCAST, PostMessageW, RegisterWindowMessageW};
 
@@ -37,6 +37,8 @@ pub const SHARED_FILES: &[&str] = &[
     "bar-opacity.txt", "align-left.txt", "start-left.txt", "floating.txt", "themes.txt",
     "lang.txt", "glass.txt", "dock-apps.txt", "oxid-welcome.txt", "icons.txt",
     "windows-looks.txt", "tray-all.txt", "alttab-monitor.txt", "ui-font.txt",
+    "explorer-icon.txt", "volume-style.txt", "volume-place.txt", "snip-names.txt", "no-shot-notice.txt",
+    "calendar-jump.txt", "no-join-copies.txt", "no-alt-esc.txt", "settings-motion.txt",
 ];
 
 /// %ProgramData%\WinRust, where shared look and bar settings live.
@@ -248,14 +250,14 @@ impl Flag {
 }
 
 /// A small integer setting in %ProgramData%\WinRust\<file>, read again at most once a second.
-struct CachedU8 {
-    file: &'static str,
+pub(crate) struct CachedU8 {
+    pub(crate) file: &'static str,
     val: AtomicU8,
     at: AtomicU64,
 }
 
 impl CachedU8 {
-    const fn new(file: &'static str, init: u8) -> CachedU8 {
+    pub(crate) const fn new(file: &'static str, init: u8) -> CachedU8 {
         CachedU8 { file, val: AtomicU8::new(init), at: AtomicU64::new(0) }
     }
     fn get_in(&self, dir: Option<&Path>, parse: impl FnOnce(Option<String>) -> u8) -> u8 {
@@ -265,7 +267,7 @@ impl CachedU8 {
         }
         self.val.load(Relaxed)
     }
-    fn get(&self, parse: impl FnOnce(Option<String>) -> u8) -> u8 {
+    pub(crate) fn get(&self, parse: impl FnOnce(Option<String>) -> u8) -> u8 {
         self.get_in(data_dir().as_deref(), parse)
     }
     fn set_in(&self, dir: Option<&Path>, val: u8, text: &str) -> io::Result<()> {
@@ -274,10 +276,10 @@ impl CachedU8 {
         self.at.store(now_ms().max(1), Relaxed);
         Ok(())
     }
-    fn set(&self, val: u8, text: &str) -> io::Result<()> {
+    pub(crate) fn set(&self, val: u8, text: &str) -> io::Result<()> {
         self.set_in(data_dir().as_deref(), val, text)
     }
-    fn invalidate(&self) {
+    pub(crate) fn invalidate(&self) {
         self.at.store(0, Relaxed);
     }
 }
@@ -327,6 +329,8 @@ pub fn reload() {
     DOCK_APPS.invalidate();
     COLORS.invalidate();
     CUSTOM_FONT.invalidate();
+    crate::choices::invalidate();
+    TRANSPARENT_AT.store(0, Relaxed);
     reload_manual_style();
     if windows_looks::reload() {
         COLORS.invalidate();
@@ -927,8 +931,35 @@ fn save_colors(c: [u32; 7]) -> io::Result<()> {
 
 static OPACITY: CachedU8 = CachedU8::new("bar-opacity.txt", 100);
 
-/// How opaque the topbar's background is, percent (0..=100; 0 = only the icons and texts show). Re-read once a second.
+const PERSONALIZE: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+static TRANSPARENT: AtomicBool = AtomicBool::new(true);
+static TRANSPARENT_AT: AtomicU64 = AtomicU64::new(0);
+
+/// Windows' "Transparency effects" switch: off makes the bar and its panels solid, whatever opacity is chosen. Re-read
+/// once a second.
+pub fn transparency() -> bool {
+    if TRANSPARENT_AT.load(Relaxed) == 0 || now_ms().saturating_sub(TRANSPARENT_AT.load(Relaxed)) > 1000 {
+        TRANSPARENT.store(crate::reg::get_dword(PERSONALIZE, "EnableTransparency") != Some(0), Relaxed);
+        TRANSPARENT_AT.store(now_ms().max(1), Relaxed);
+    }
+    TRANSPARENT.load(Relaxed)
+}
+
+/// The user asked for a see-through bar while the effects are off: without them nothing would happen.
+pub fn allow_transparency() {
+    if !transparency() && crate::reg::set_dword(PERSONALIZE, "EnableTransparency", 1) {
+        TRANSPARENT_AT.store(0, Relaxed);
+    }
+}
+
+/// How opaque the topbar's background is, percent (0..=100; 0 = only the icons and texts show): solid while Windows'
+/// transparency effects are off.
 pub fn bar_opacity() -> u8 {
+    if transparency() { bar_opacity_set() } else { 100 }
+}
+
+/// The opacity chosen for the topbar, for the settings to show. Re-read once a second.
+pub fn bar_opacity_set() -> u8 {
     if let Some(look) = windows_looks::active() { return look.opacity; }
     OPACITY.get(|s| s.and_then(|s| s.trim().parse::<u8>().ok()).map_or(100, |v| v.min(100)))
 }
@@ -968,7 +999,7 @@ impl Theme {
     /// What is on screen now.
     pub fn current(name: &str) -> Theme {
         let colors = windows_looks::active().map_or_else(read_colors, |look| look.colors);
-        Theme { name: name.into(), style: style(), colors, opacity: bar_opacity() }
+        Theme { name: name.into(), style: style(), colors, opacity: bar_opacity_set() }
     }
     /// Switches every WinRust window to this look.
     pub fn apply(&self) {
@@ -1075,6 +1106,7 @@ pub fn reset_all() {
     TRAY_ALL.clear();
     set_start_left(false);
     set_alttab_per_monitor(false);
+    crate::choices::reset();
     Theme { name: String::new(), style: Style::Normal, colors: [u32::MAX; 7], opacity: 100 }.apply();
 }
 
@@ -1083,8 +1115,27 @@ pub fn card() -> u32 {
     if style().light() { rgb(255, 255, 255) } else { mix(pal().bg, pal().text, 0.06) }
 }
 
+/// The relative luminance of a COLORREF, 0..1 (WCAG).
+fn luminance(c: u32) -> f32 {
+    let part = |shift: u32| {
+        let v = (c >> shift & 255) as f32 / 255.0;
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * part(0) + 0.7152 * part(8) + 0.0722 * part(16)
+}
+
+/// White reads better than `dark` on `fill`.
+fn white_reads_better(fill: u32, dark: u32) -> bool {
+    let (f, d) = (luminance(fill) + 0.05, luminance(dark) + 0.05);
+    1.05 / f > if f > d { f / d } else { d / f }
+}
+
 /// Text and glyphs drawn on an accent fill.
 pub fn on_accent() -> u32 {
+    // the styles' own accents go with their backgrounds; one the user picked may be too dark for that
+    if custom_colors().is_some_and(|c| c[4] != u32::MAX) && white_reads_better(pal().accent, pal().bg) {
+        return rgb(255, 255, 255);
+    }
     if style().light() || matches!(style(), Style::Ruby | Style::Mac) { rgb(255, 255, 255) } else { pal().bg }
 }
 
@@ -1593,6 +1644,13 @@ mod tests {
         assert!(is_writable_in(Some(&dir), "test-flag.txt"));
         assert!(!is_writable_in(None, "test-flag.txt"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn text_on_a_picked_accent_is_the_one_that_reads() {
+        assert!(white_reads_better(rgb(234, 0, 0), 0)); // a red: white, as on the switches of Settings
+        assert!(!white_reads_better(rgb(76, 194, 255), rgb(32, 32, 32))); // Windows' light blue keeps dark text
+        assert!(!white_reads_better(rgb(255, 255, 255), 0));
     }
 
     #[test]

@@ -93,7 +93,8 @@ pub(super) unsafe fn paint(hw: HWND, k: Kind) {
     }
     BUSY.set(false);
     // Keep the many antialiased GDI+ writes in a CPU-accessible DIB.
-    let needs_dib = matches!(k, Kind::Start | Kind::Menu) || style().glass();
+    CAL_PART.set(k == Kind::Cal && !style().glass() && { let a = cal_area(); ps.rcPaint.top >= a.top && ps.rcPaint.bottom <= a.bottom });
+    let needs_dib = matches!(k, Kind::Start | Kind::Menu | Kind::Cal) || style().glass();
     let (bmp, bits) = if needs_dib { crate::mac::dib(wdc, cr.right, cr.bottom) } else { (CreateCompatibleBitmap(wdc, cr.right, cr.bottom), null_mut()) };
     let dc = CreateCompatibleDC(wdc);
     if dc.is_null() || bmp.is_null() || (needs_dib && bits.is_null()) {
@@ -152,9 +153,12 @@ pub(super) unsafe fn paint(hw: HWND, k: Kind) {
     SelectObject(dc, old);
     DeleteObject(bmp);
     DeleteDC(dc);
+    if k == Kind::Cal && !style().glass() && CAL_AT.get().is_some() && !CAL_ASKED.get() {
+        CAL_ASKED.set(PostMessageW(hw, CAL_FRAME, 0, 0) != 0);
+    }
     if BUSY.get() {
-        SetTimer(hw, 2, 16, None); // next animation frame
-    } else {
+        SetTimer(hw, 2, 10, None); // next animation frame: 16 ms asked of a timer are two of its ticks, 31 ms
+    } else if !CAL_PART.get() {
         KillTimer(hw, 2);
     }
     EndPaint(hw, &ps);

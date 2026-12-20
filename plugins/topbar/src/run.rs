@@ -200,7 +200,6 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
             let vol = [(VK_VOLUME_UP, 0), (VK_VOLUME_DOWN, 1), (VK_VOLUME_MUTE, 2)].into_iter().find(|&(vk, _)| k.vkCode == vk as u32);
             if let Some((_, v)) = vol {
                 if down0 {
-                    crate::popups::request_vol_osd();
                     PostMessageW(BAR.load(Relaxed) as HWND, VOLKEY, v, 0);
                 }
                 return 1;
@@ -272,6 +271,10 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                 | (if held(VK_SHIFT) { sc::MOD_SHIFT } else { 0 })
                 | (if held(VK_LWIN) || held(VK_RWIN) { sc::MOD_WIN } else { 0 });
             let is = |a: Action| sc::cached(a).matches(cur, k.vkCode);
+            // Alt+Esc (Windows' own, passed on): the next window comes in front of a full screen game, and the bar with it
+            if down0 && k.vkCode == VK_ESCAPE as u32 && cur & !sc::MOD_SHIFT == sc::MOD_ALT && !SWITCHING.load(Relaxed) {
+                PostMessageW(BAR.load(Relaxed) as HWND, ALT_ESC, 0, 0);
+            }
             // a key between Win/Alt down and up: no Start menu or window menu bar on release
             let eat_win = || {
                 WIN_ALONE.store(false, Relaxed);

@@ -24,7 +24,7 @@ pub(crate) enum TopAction {
     Close,
 }
 
-/// Action on the floating selection toolbar (Icons + Labels).
+/// Action on the floating selection toolbar (icons; the name of the one under the pointer shows next to the bar).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum SelAction {
     Tool(Tool),
@@ -199,7 +199,7 @@ pub(crate) fn lerp_rect(a: Rect, b: Rect, t: f32) -> RectF {
 pub(crate) fn indicator_rect(from: Option<Rect>, to: Option<Rect>, t: f32, width_scale: f32, scale: f32) -> Option<RectF> {
     let t = t.clamp(0.0, 1.0);
     let e = ease_out_cubic(t);
-    let base_w = 18.0 * scale * width_scale.clamp(0.0, 1.5);
+    let base_w = 14.0 * scale * width_scale.clamp(0.0, 1.5);
     let ih = (3.0 * scale).max(2.0);
     let inset = (2.0 * scale).max(2.0);
 
@@ -225,13 +225,17 @@ pub(crate) fn indicator_rect(from: Option<Rect>, to: Option<Rect>, t: f32, width
     Some(RectF { left, top: bot - ih, right: left + w, bottom: bot })
 }
 
+/// Every button is an icon of this width.
+const BTN_W: i32 = 36;
+
 /// Top capture pill bar centered near the top edge of `primary`: Region | Window | Full | Close.
-pub(crate) fn top_bar_layout(primary: Rect, scale: f32) -> TopBarLayout {
-    let pad = px(6, scale);
-    let gap = px(4, scale);
-    let sep = px(13, scale);
+/// `name_w` is the room a button needs for its name, 0 for an icon alone.
+pub(crate) fn top_bar_layout(primary: Rect, name_w: impl Fn(TopAction) -> i32, scale: f32) -> TopBarLayout {
+    let pad = px(4, scale);
+    let gap = px(2, scale);
+    let sep = px(9, scale);
     let btn_h = px(32, scale);
-    let widths = [px(86, scale), px(90, scale), px(68, scale), px(32, scale)];
+    let widths = [TopAction::Mode(Mode::Region), TopAction::Mode(Mode::Window), TopAction::Mode(Mode::Full), TopAction::Close].map(|a| px(BTN_W, scale) + name_w(a));
     let total_w = pad * 2 + widths.iter().sum::<i32>() + gap * 2 + sep;
     let total_h = pad * 2 + btn_h;
     let left = primary.left + (primary.w() - total_w) / 2;
@@ -263,25 +267,27 @@ pub(crate) fn top_bar_layout(primary: Rect, scale: f32) -> TopBarLayout {
 
 /// Floating selection action bar positioned below `sel` (flips above if near the bottom edge).
 /// Only includes `Undo` when `has_undo` is true (at least one annotation stroke exists).
-pub(crate) fn sel_bar_layout(sel: Rect, bounds: Rect, top_bar: Rect, has_undo: bool, scale: f32) -> SelBarLayout {
-    let pad = px(6, scale);
-    let gap = px(4, scale);
-    let sep = px(13, scale);
+pub(crate) fn sel_bar_layout(sel: Rect, bounds: Rect, top_bar: Rect, has_undo: bool, name_w: impl Fn(SelAction) -> i32, scale: f32) -> SelBarLayout {
+    let pad = px(4, scale);
+    let gap = px(2, scale);
+    let sep = px(9, scale);
     let btn_h = px(32, scale);
+    let btn_w = px(BTN_W, scale);
     let mut specs: Vec<(SelAction, i32, bool)> = Vec::with_capacity(10);
-    specs.push((SelAction::Tool(Tool::Pen), px(64, scale), false));
-    specs.push((SelAction::Tool(Tool::Rect), px(64, scale), false));
-    specs.push((SelAction::Tool(Tool::Arrow), px(80, scale), false));
-    specs.push((SelAction::Tool(Tool::Blur), px(68, scale), !has_undo));
+    specs.push((SelAction::Tool(Tool::Pen), btn_w, false));
+    specs.push((SelAction::Tool(Tool::Rect), btn_w, false));
+    specs.push((SelAction::Tool(Tool::Arrow), btn_w, false));
+    specs.push((SelAction::Tool(Tool::Blur), btn_w, !has_undo));
     if has_undo {
-        specs.push((SelAction::Undo, px(32, scale), true));
+        specs.push((SelAction::Undo, btn_w, true));
     }
-    specs.push((SelAction::Pin, px(62, scale), false));
-    specs.push((SelAction::Edit, px(64, scale), false));
-    specs.push((SelAction::Save, px(70, scale), false));
-    specs.push((SelAction::Text, px(64, scale), false));
-    specs.push((SelAction::Copy, px(76, scale), true));
-    specs.push((SelAction::Clear, px(32, scale), false));
+    specs.push((SelAction::Pin, btn_w, false));
+    specs.push((SelAction::Edit, btn_w, false));
+    specs.push((SelAction::Save, btn_w, false));
+    specs.push((SelAction::Text, btn_w, false));
+    specs.push((SelAction::Copy, btn_w, true));
+    specs.push((SelAction::Clear, btn_w, false));
+    specs.iter_mut().for_each(|s| s.1 += name_w(s.0));
 
     let mut inner_w = 0;
     for (i, &(_, w, has_sep)) in specs.iter().enumerate() {
@@ -331,8 +337,8 @@ pub(crate) fn sel_bar_layout(sel: Rect, bounds: Rect, top_bar: Rect, has_undo: b
 /// Prefers outside the selection (above, then below, then right/left), falling back inside only for full-screen captures.
 pub(crate) fn dim_chip_rect(sel: Rect, bounds: Rect, top_bar: Rect, scale: f32) -> Rect {
     let digits = sel.w().to_string().len() + sel.h().to_string().len();
-    let w = px(((digits as i32 + 3) * 8 + 20).max(86), scale);
-    let h = px(24, scale);
+    let w = px((digits as i32 + 3) * 7 + 14, scale);
+    let h = px(22, scale);
     let margin = px(8, scale);
     let max_left = (bounds.right - w - margin).max(bounds.left + margin);
     let max_top = (bounds.bottom - h - margin).max(bounds.top + margin);
@@ -367,6 +373,14 @@ pub(crate) fn dim_chip_rect(sel: Rect, bounds: Rect, top_bar: Rect, scale: f32) 
         in_top = (top_bar.bottom + margin).min(max_top);
     }
     Rect { left: in_left, top: in_top, right: in_left + w, bottom: in_top + h }
+}
+
+/// Where the name of the button `item` of `bar` goes: centred under the bar, over it where there is no room below.
+pub(crate) fn name_rect(item: Rect, bar: Rect, text_w: i32, bounds: Rect, scale: f32) -> Rect {
+    let (w, h, gap) = (text_w + 2 * px(8, scale), px(24, scale), px(6, scale));
+    let left = ((item.left + item.right - w) / 2).clamp(bounds.left, (bounds.right - w).max(bounds.left));
+    let top = if bar.bottom + gap + h <= bounds.bottom { bar.bottom + gap } else { bar.top - gap - h };
+    Rect { left, top, right: left + w, bottom: top + h }
 }
 
 pub(crate) fn hit_top_bar(layout: &TopBarLayout, pt: (i32, i32)) -> Option<TopAction> {
@@ -481,7 +495,7 @@ mod tests {
     #[test]
     fn top_bar_centers_on_primary_and_hits_every_mode() {
         let primary = Rect { left: 1920, top: 0, right: 3840, bottom: 1080 };
-        let tb = top_bar_layout(primary, 1.0);
+        let tb = top_bar_layout(primary, |_| 0, 1.0);
         let center_x = (tb.bar.left + tb.bar.right) / 2;
         assert!((center_x - 2880).abs() <= 1);
         for (act, r) in tb.items {
@@ -493,11 +507,11 @@ mod tests {
     #[test]
     fn sel_bar_flips_above_and_shows_undo_conditionally() {
         let bounds = Rect { left: 0, top: 0, right: 1280, bottom: 720 };
-        let tb = top_bar_layout(bounds, 1.0);
+        let tb = top_bar_layout(bounds, |_| 0, 1.0);
 
         let mid = Rect { left: 200, top: 200, right: 600, bottom: 400 };
-        let sb_no_undo = sel_bar_layout(mid, bounds, tb.bar, false, 1.0);
-        let sb_with_undo = sel_bar_layout(mid, bounds, tb.bar, true, 1.0);
+        let sb_no_undo = sel_bar_layout(mid, bounds, tb.bar, false, |_| 0, 1.0);
+        let sb_with_undo = sel_bar_layout(mid, bounds, tb.bar, true, |_| 0, 1.0);
         assert_eq!(sb_no_undo.items.len(), 10);
         assert!(!sb_no_undo.items.iter().any(|(a, _)| *a == SelAction::Undo));
         assert_eq!(sb_with_undo.items.len(), 11);
@@ -508,13 +522,29 @@ mod tests {
         assert!(pos(SelAction::Save) < pos(SelAction::Text) && pos(SelAction::Text) < pos(SelAction::Copy));
 
         let low = Rect { left: 10, top: 500, right: 200, bottom: 710 };
-        let sb_low = sel_bar_layout(low, bounds, tb.bar, true, 1.0);
+        let sb_low = sel_bar_layout(low, bounds, tb.bar, true, |_| 0, 1.0);
         assert!(sb_low.bar.bottom <= low.top && sb_low.above);
         assert!(sb_low.bar.left >= bounds.left);
 
         for &(act, r) in &sb_low.items {
             assert_eq!(hit_sel_bar(&sb_low, ((r.left + r.right) / 2, (r.top + r.bottom) / 2)), Some(act));
         }
+    }
+
+    #[test]
+    fn bars_stay_slim_and_names_stay_on_screen() {
+        let bounds = Rect { left: 0, top: 0, right: 1280, bottom: 720 };
+        let tb = top_bar_layout(bounds, |_| 0, 1.0);
+        assert!(tb.bar.w() <= 180 && tb.bar.h() <= 40);
+        let sb = sel_bar_layout(Rect { left: 0, top: 0, right: 1280, bottom: 720 }, bounds, tb.bar, true, |_| 0, 1.0);
+        assert!(sb.bar.w() <= 460);
+        let named = sel_bar_layout(Rect { left: 0, top: 0, right: 1280, bottom: 720 }, bounds, tb.bar, true, |a| if a == SelAction::Clear { 0 } else { 40 }, 1.0);
+        assert_eq!(named.bar.w(), sb.bar.w() + 10 * 40);
+        let below = name_rect(tb.items[0].1, tb.bar, 60, bounds, 1.0);
+        assert!(below.top > tb.bar.bottom);
+        let low = Rect { left: 1240, top: 680, right: 1276, bottom: 712 };
+        let n = name_rect(low, Rect { left: 900, top: 676, right: 1280, bottom: 716 }, 90, bounds, 1.0);
+        assert!(n.bottom < 676 && n.right <= 1280);
     }
 
     #[test]
@@ -544,7 +574,7 @@ mod tests {
         assert_eq!((r.w(), r.h()), (404, 204));
 
         let bounds = Rect { left: 0, top: 0, right: 1920, bottom: 1080 };
-        let tb = top_bar_layout(bounds, 1.0);
+        let tb = top_bar_layout(bounds, |_| 0, 1.0);
 
         let win = Rect { left: 100, top: 200, right: 900, bottom: 700 };
         let c_win = dim_chip_rect(win, bounds, tb.bar, 1.0);

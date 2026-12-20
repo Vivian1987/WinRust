@@ -135,7 +135,7 @@ pub(super) unsafe fn load_pin_files(files: Vec<PathBuf>, replacement: Option<&st
         if let Some(rx) = replacement.filter(|rx| file_manager::is_alias(Some(&lnk), &target, &args, &aumid, rx)) {
             if !manager_seen {
                 let target = rx.to_string_lossy().into_owned();
-                let icon = lnk_icon(&wide(&target), &target);
+                let icon = manager_icon(&target);
                 pins.push(Pin { lnk, target: target.to_lowercase(), args, aumid, icon, file_manager: true });
                 manager_seen = true;
             }
@@ -174,7 +174,24 @@ pub(super) fn pin_of_other_exe(target: &str, args: &str, aumid: &str, exe: &str,
         let name = args[at + "--processstart".len()..].trim_start_matches(['=', ' ', '"']).split(['"', ' ']).next().unwrap_or("");
         return !name.is_empty() && exe.strip_prefix(dir).is_some_and(|r| r.starts_with('\\') && r.rsplit('\\').next() == Some(name));
     }
+    // Steam's windows are its browser helper's, deep in its own folder; its games lie elsewhere and stay their own programs
+    if let Some(dir) = target.strip_suffix("steam.exe") {
+        return dir.ends_with('\\') && exe.ends_with(r"\steamwebhelper.exe") && exe.strip_prefix(dir).is_some_and(|r| r.starts_with(r"bin\"));
+    }
     !exe.is_empty() && unversioned(target) == unversioned(exe)
+}
+
+/// A window of `exe` belongs to a pin of another copy of the same program (a portable one is pinned, the installed one runs):
+/// same file name, and both files call themselves the same. `name` gives a file's own name, or its bare file name when it
+/// has none; that says nothing, and neither does a host's or a bare Electron's. Paths are lower-case.
+pub(super) fn pin_of_a_copy(target: &str, exe: &str, name: impl Fn(&str) -> String) -> bool {
+    let file = |p: &str| p.rsplit('\\').next().unwrap_or("").to_string();
+    let stem = file(exe);
+    if stem.is_empty() || stem != file(target) || is_host(exe) || stem == "electron.exe" {
+        return false;
+    }
+    let own = name(exe);
+    !own.is_empty() && own != stem.trim_end_matches(".exe") && own == name(target)
 }
 
 pub(super) fn pin_dir() -> PathBuf {

@@ -4,6 +4,7 @@
 use super::*;
 use crate::glyphs::{GLYPHS, Seg};
 use std::{collections::HashMap, time::Instant};
+use winrust_common::choices;
 use windows_sys::Win32::Graphics::GdiPlus::*;
 
 const BREAK: f32 = 0.65; // seconds the cube of a tile takes to break apart as its page opens
@@ -50,6 +51,10 @@ pub(super) fn approach(v: f32, target: f32, dt: f32, speed: f32) -> f32 {
     if (target - n).abs() < 0.004 { target } else { n }
 }
 
+fn motion() -> u8 {
+    choices::Choice::SettingsMotion.get()
+}
+
 fn animations() -> bool {
     let mut on: i32 = 1;
     unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &mut on as *mut i32 as _, 0) };
@@ -63,7 +68,7 @@ impl Fx {
         self.dt = self.frame.map_or(0.008, |f| (now - f).as_secs_f32().min(0.033));
         self.frame = Some(now);
         self.moving = false;
-        self.still = !animations();
+        self.still = !animations() || motion() == choices::MOTION_OFF;
         self.shown.get_or_insert(now);
         if std::mem::take(&mut self.morph_start) && let Some(m) = self.morph.as_mut() {
             m.0 = now;
@@ -80,7 +85,7 @@ impl Fx {
     /// A new view appears; with `morph` the cube of a tile breaks apart or comes together.
     pub(super) fn enter(&mut self, morph: Option<(usize, bool)>) {
         self.shown = None;
-        self.morph = morph.map(|(i, opening)| (Instant::now(), i, opening));
+        self.morph = morph.filter(|_| motion() == choices::MOTION_PLAYFUL).map(|(i, opening)| (Instant::now(), i, opening));
         self.morph_start = true;
         self.row = (None, 0.0);
         self.switches.clear();

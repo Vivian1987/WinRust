@@ -1,4 +1,4 @@
-//! Inline composition for the owner-drawn Start search field. Keep unconfirmed
+//! Inline composition for the owner-drawn text fields: Start's search and the calendar's reminder. Keep unconfirmed
 //! text out of QUERY so Escape can cancel it without changing the results.
 use super::*;
 use windows_sys::Win32::UI::Input::Ime::*;
@@ -158,7 +158,11 @@ pub(super) unsafe fn message(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Opti
             let cursor = ImmGetCompositionStringW(ctx, GCS_CURSORPOS, null_mut(), 0);
             ImmReleaseContext(hw, ctx);
             if flags & GCS_RESULTSTR != 0 && result.is_none() { return None }
-            if compose(result, preedit, cursor) {
+            let done = compose(result, preedit, cursor);
+            if FLY.get() == Some(Kind::Cal) {
+                rem_trim(); // the calendar's reminder: no search to run
+                rem_focus(hw, None);
+            } else if done {
                 query_changed(hw);
                 repaint_bar();
             }
@@ -171,8 +175,34 @@ pub(super) unsafe fn message(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Opti
     Some(0)
 }
 
+/// Puts `s` in at the caret (Ctrl+V): one line, as the field is.
+pub(super) fn paste(s: &str) {
+    let s: String = s.trim().chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    if !s.is_empty() {
+        QUERY.with_borrow_mut(|q| insert(q, &s));
+    }
+}
+
+/// Puts the caret where the pointer clicked: at `x` in a field that starts at `left` and ends at `right`, `dc` with its font.
+pub(super) unsafe fn caret_to(dc: HDC, x: i32, left: i32, right: i32) {
+    SELALL.set(false);
+    QUERY.with_borrow(|q| {
+        let width = |n: usize| if n == 0 { 0 } else { winrust_common::dwrite::measure_text(dc, &q[..n], 0, DT_SINGLELINE | DT_NOPREFIX).0 };
+        let start = left.min(right - width(query_caret(q)) - sc(2)); // as `paint` moved it
+        let ends = q.char_indices().map(|(i, _)| i).chain([q.len()]);
+        if let Some(i) = ends.min_by_key(|&i| (start + width(i) - x).abs()) {
+            set_query_caret(q, i);
+        }
+    });
+}
+
 /// Use the selected font and actual field rectangle in both Start styles.
 pub(super) unsafe fn paint(dc: HDC, query: &str, field: RECT) -> bool {
+    paint_caret(dc, query, field, true)
+}
+
+/// The same with the caret shown or not (a blinking one).
+pub(super) unsafe fn paint_caret(dc: HDC, query: &str, field: RECT, on: bool) -> bool {
     let preedit = PREEDIT.with_borrow(Clone::clone);
     let query = if SELALL.get() && !preedit.is_empty() { "" } else { query };
     let at = query_caret(query);
@@ -206,7 +236,9 @@ pub(super) unsafe fn paint(dc: HDC, query: &str, field: RECT) -> bool {
     let cx = x + caret + sc(1);
     let top = field.top + sc(8);
     let bottom = field.bottom - sc(8);
-    fill(dc, RECT { left: cx, top, right: cx + sc(if crate::mac() { 2 } else { 1 }).max(1), bottom }, pal().accent, 0);
+    if on {
+        fill(dc, RECT { left: cx, top, right: cx + sc(if crate::mac() { 2 } else { 1 }).max(1), bottom }, pal().accent, 0);
+    }
     let anchor = (cx, top, bottom);
     if ANCHOR.replace(Some(anchor)) != Some(anchor) { position(FH.get()); }
     len != 0

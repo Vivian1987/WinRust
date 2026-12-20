@@ -10,6 +10,7 @@ shell, no strings run as commands.
 | File under `src/` | What |
 |---|---|
 | `rows.rs` | the rows of every page |
+| `look.rs` | the style gallery, the colours and the Taskbar page; the small choices every WinRust program shares come from `common/src/choices.rs` (the bar's own settings show the same table) |
 | `draw.rs` | drawing the window |
 | `handlers.rs`, `input.rs` | window-procedure arms; clicks, navigation, running commands |
 | `labels.rs`, `prompts.rs` | current values as text; text prompt and Wi-Fi dialogs |

@@ -188,6 +188,9 @@ pub fn context_menu(x: i32) {
             OPACITY => {
                 let steps = i18n::style::OPACITIES;
                 let next = steps.iter().position(|&v| v == op).map_or(0, |k| (k + 1) % steps.len());
+                if steps[next] < 100 {
+                    i18n::style::allow_transparency();
+                }
                 i18n::style::set_bar_opacity(steps[next]);
                 crate::settings::relook(false);
             }

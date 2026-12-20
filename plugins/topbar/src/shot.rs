@@ -138,6 +138,30 @@ pub(crate) unsafe fn copy_bitmap(bmp: HBITMAP) -> bool {
     ok
 }
 
+/// A window's picture as a file, for looking at what a test drew.
+#[cfg(test)]
+pub(crate) unsafe fn snap(hw: HWND, to: &std::path::Path) {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn PrintWindow(hw: HWND, dc: HDC, flags: u32) -> i32;
+    }
+    let mut token = 0;
+    let start = windows_sys::Win32::Graphics::GdiPlus::GdiplusStartupInput { GdiplusVersion: 1, ..zeroed() };
+    windows_sys::Win32::Graphics::GdiPlus::GdiplusStartup(&mut token, &start, null_mut());
+    RedrawWindow(hw, null(), null_mut(), RDW_INVALIDATE | RDW_UPDATENOW);
+    let mut r: RECT = zeroed();
+    GetClientRect(hw, &mut r);
+    let scr = GetDC(null_mut());
+    let (dc, bmp) = (CreateCompatibleDC(scr), CreateCompatibleBitmap(scr, r.right, r.bottom));
+    let old = SelectObject(dc, bmp);
+    PrintWindow(hw, dc, 2);
+    SelectObject(dc, old);
+    assert!(encode(bmp, to, "png"));
+    DeleteObject(bmp);
+    DeleteDC(dc);
+    ReleaseDC(null_mut(), scr);
+}
+
 unsafe fn encode(bmp: HBITMAP, path: &std::path::Path, ext: &str) -> bool {
     use windows_sys::Win32::Graphics::GdiPlus::{EncoderParameter, EncoderParameters, GdipCreateBitmapFromHBITMAP, GdipDisposeImage, GdipSaveImageToFile, GpBitmap, GpImage};
     if ext == "webp" {
@@ -247,10 +271,16 @@ pub(crate) unsafe fn upload_notice(bar: HWND) {
     say(bar, msg);
 }
 
-/// The clipper saved a region (its file is left in `clip::DONE`): say so above the bar for a moment.
+/// The clipper saved a region (its file is left in `clip::DONE`): its notice, or that it failed.
 pub(crate) unsafe fn clip_notice(bar: HWND) {
-    let path = clip::DONE.lock().ok().and_then(|mut d| d.take()).unwrap_or_default();
-    notice(bar, &path, saved_text(&path));
+    match clip::DONE.lock().ok().and_then(|mut d| d.take()) {
+        Some(path) => notice(bar, &path, saved_text(&path)),
+        None => failed(bar),
+    }
+}
+
+unsafe fn failed(bar: HWND) {
+    say(bar, t!("Не удалось сделать скриншот", "Could not take a screenshot", ja: "スクリーンショットを撮影できませんでした", pt: "Não foi possível capturar a tela", zh: "无法截图", es: "No se pudo hacer la captura de pantalla", de: "Screenshot konnte nicht erstellt werden", fr: "Impossible de prendre une capture d’écran", tr: "Ekran görüntüsü alınamadı", tw: "無法擷取螢幕畫面").to_string());
 }
 
 fn saved_text(path: &str) -> String {
@@ -262,11 +292,11 @@ fn saved_text(path: &str) -> String {
     }
 }
 
-/// PrtSc pressed (`window`: with Alt): take the screenshot, then say so above the bar for a moment.
+/// PrtSc pressed (`window`: with Alt): take the screenshot, then show its notice.
 pub(crate) unsafe fn screenshot_notice(bar: HWND, window: bool) {
     match if window { window_shot() } else { screenshot() } {
         Some(path) => notice(bar, &path, saved_text(&path)),
-        None => say(bar, t!("Не удалось сделать скриншот", "Could not take a screenshot", ja: "スクリーンショットを撮影できませんでした", pt: "Não foi possível capturar a tela", zh: "无法截图", es: "No se pudo hacer la captura de pantalla", de: "Screenshot konnte nicht erstellt werden", fr: "Impossible de prendre une capture d’écran", tr: "Ekran görüntüsü alınamadı", tw: "無法擷取螢幕畫面").to_string()),
+        None => failed(bar),
     }
 }
 
@@ -308,6 +338,9 @@ unsafe fn notice(bar: HWND, path: &str, plain: String) {
             SetTimer(bar, 6, 2500, None); // timer 6 hides the tip
         }
         return;
+    }
+    if !winrust_common::choices::Choice::NoShotNotice.is_on() {
+        return; // the user turned the notice off: the picture is saved and copied all the same
     }
     let size = std::fs::metadata(&file).map(|m| size_label(m.len())).unwrap_or_default();
     SHOTS.with_borrow_mut(|s| {

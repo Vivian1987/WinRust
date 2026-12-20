@@ -18,6 +18,7 @@ use std::{
 #[macro_use]
 extern crate winrust_common;
 use winrust_common as i18n;
+use winrust_common::choices::Choice;
 use winrust_common::style::{Style, card, on_accent, pal, rgb, style, ui_face};
 mod app_icon; // the app-icon size rule, pure so it can be tested on any host
 mod clip;
@@ -54,6 +55,7 @@ mod loose; // which loose .exe files rust-search finds become Start rows: pure, 
 mod dropopen; // what a drop on an app's button does: pure, testable on the host
 mod notif; // notifications under the calendar
 mod rem; // reminders of the calendar
+mod toast; // notices in the corner of the screen: a screenshot, a reminder
 mod shelf; // the notch a dock that got out of the way leaves at the bottom edge
 mod argus; // Argus's taskbar readings, hosted on the bar when its own taskbar is hidden
 mod island; // the Dynamic Island: a collapsible pill / notch at the top of the screen
@@ -232,6 +234,7 @@ const LANG_READY: u32 = WM_APP + 21; // a lang worker has a new label
 const TILE_WINDOWS: u32 = WM_APP + 19; // posted by the keyboard hook: Ctrl+Alt+T
 const VOLKEY: u32 = WM_APP + 14; // posted by the keyboard hook: a volume key (wp 0 up, 1 down, 2 mute)
 const WIN_V: u32 = WM_APP + 18; // posted by the keyboard hook: Win+V with no explorer (our clipboard history, #171)
+const ALT_ESC: u32 = WM_APP + 60; // posted by the keyboard hook: Alt+Esc, which takes the user out of a full screen window
 const WIN_ARROW: u32 = WM_APP + 26; // posted by the keyboard hook: Win+arrow with no explorer (wp 0 left, 1 right, 2 up, 3 down; lp 1 = Shift)
 const WIN_MIN: u32 = WM_APP + 25; // posted by the keyboard hook with no explorer: wp 0 Win+M, 1 Win+Shift+M, 2 Win+Home
 const WIN_EMOJI: u32 = WM_APP + 23; // not 22: that is START_CHANGED // posted by the keyboard hook: Win+. / Win+; with no explorer (#581)
@@ -285,8 +288,8 @@ struct Cds {
 
 /// The bar's small settings: a number in a file of its own, 0 = the default. Read once, the paint code asks for them all the time.
 #[derive(Clone, Copy)]
-pub(crate) enum Opt { NoSearch, NoTaskView, NoGear, StartFirst, Keyboard, BigAltTab, HideDelay, SearchPill, FontPct, NoToasts, CpuWidget, MemWidget, NoStore, NoAltHover, MenuClick, OwnMonitor, PrtScRegion, NoKill, NeverCombine, PreviewGlass, AppIconPx, Island, IslandNotch, IslandSlim, NetWidget, NoSnip, FitContent, IslandKeepOpen, IndicatorStyle, StartGrid, NoDiscordCount, IslandRest, IslandQuiet, StartAll, ShotAlways, ShotNoClip, ShotNoFile, ShotFormat, ShotQuality, ShotUpload, ShotKey, GroupClick, NoDragSnap, TrayIconPx, GpuWidget, RecycleBin, NoLang, NoStartPins, NoIconContrast, Spacing, PowerOrder, MidNew, CompactStats, IslandStats, IslandSpeed, IslandDelay, IslandFullscreen, FloatDock, StartRecent, DragCancel }
-pub(crate) const OPTS: [(Opt, &str); 60] = [
+pub(crate) enum Opt { NoSearch, NoTaskView, NoGear, StartFirst, Keyboard, BigAltTab, HideDelay, SearchPill, FontPct, NoToasts, CpuWidget, MemWidget, NoStore, NoAltHover, MenuClick, OwnMonitor, PrtScRegion, NoKill, NeverCombine, PreviewGlass, AppIconPx, Island, IslandNotch, IslandSlim, NetWidget, NoSnip, FitContent, IslandKeepOpen, IndicatorStyle, StartGrid, NoDiscordCount, IslandRest, IslandQuiet, StartAll, ShotAlways, ShotNoClip, ShotNoFile, ShotFormat, ShotQuality, ShotUpload, ShotKey, ShotMarkup, GroupClick, NoDragSnap, TrayIconPx, GpuWidget, RecycleBin, NoLang, NoStartPins, NoIconContrast, Spacing, PowerOrder, MidNew, CompactStats, IslandStats, IslandSpeed, IslandDelay, IslandFullscreen, FloatDock, StartRecent, DragCancel }
+pub(crate) const OPTS: [(Opt, &str); 61] = [
     (Opt::NoSearch, "topbar-no-search.txt"),
     (Opt::NoTaskView, "topbar-no-taskview.txt"),
     (Opt::NoGear, "topbar-no-gear.txt"),
@@ -328,6 +331,7 @@ pub(crate) const OPTS: [(Opt, &str); 60] = [
     (Opt::ShotQuality, "topbar-shot-quality.txt"),
     (Opt::ShotUpload, "topbar-shot-upload.txt"),
     (Opt::ShotKey, "topbar-shot-key.txt"),
+    (Opt::ShotMarkup, "topbar-shot-markup.txt"), // 1: a picked region waits with its tools (pen, blur, pin...) instead of being taken at once
     (Opt::GroupClick, "topbar-group-click.txt"), // grouped button left-click: 0 default, 1 last active (minimize), 2 last active (cycle)
     (Opt::NoDragSnap, "topbar-no-drag-snap.txt"), // 1: dropping a window on a screen edge leaves it as it is (#936)
     (Opt::TrayIconPx, "topbar-tray-icon-px.txt"), // tray icon size, 0 = 16 (#615)
@@ -523,7 +527,7 @@ thread_local! { static SLIDE: RefCell<Vec<(DragButton, f32)>> = const { RefCell:
 
 
 thread_local! {
-    static FS_LEFT: Cell<u64> = const { Cell::new(0) }; // when Alt+Tab last picked another window than the fullscreen one
+    static FS_LEFT: Cell<u64> = const { Cell::new(0) }; // when Alt+Tab last picked another window than the fullscreen one, or Alt+Esc was pressed; 0 = back in it
 }
 
 
@@ -861,6 +865,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             if !popup.is_null() && IsWindowVisible(popup) != 0 { InvalidateRect(popup, null(), 0); }
         }
     }
+    // "Transparency effects" was switched somewhere: the bar and its panels turn solid or see-through
+    if msg == WM_SETTINGCHANGE && wp == 0 && BAR.load(Relaxed) == hwnd as isize {
+        i18n::style::reload();
+        follow_opacity();
+    }
+    if msg != 0 && msg == winrust_common::choices::open_msg() && BAR.load(Relaxed) == hwnd as isize {
+        settings::bar_settings();
+        return 0;
+    }
     // another program (Settings) changed the look: the bar moves, resizes and repaints at once
     if msg == i18n::style::msg() && BAR.load(Relaxed) == hwnd as isize {
         i18n::style::reload();
@@ -1024,6 +1037,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         0x031D => hist::on_update(hwnd), // WM_CLIPBOARDUPDATE
         NEXT_LANG => next_lang(hwnd, wp == 1),
         TILE_WINDOWS => tile_windows(),
+        ALT_ESC if Choice::NoAltEsc.is_on() => FS_LEFT.set(now_ms()),
         ALT_UP if wp == 2 => alt_close(SW.with_borrow(|(_, i)| *i)),
         ALT_UP => alt_done(wp == 1),
         TOAST => {
@@ -1044,15 +1058,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         SNIP => {
             // the screen is copied as it is now: an open menu is in the picture, and the dimmed copy then covers
             // everything of ours (the desktop corner would take the selection's first click)
+            shot::forget_notice();
+            hide_tip(hwnd); // a screenshot's notice is not in the next picture
             mac::corner_hide();
             clip::start();
         }
         VOLKEY => {
             if wp == 2 { toggle_mute() } else { add_volume(if wp == 0 { 4 } else { -4 }) }
-            KillTimer(hwnd, 2);
-            if show_tip(vol_tip(), tip_cx(&bar_layout(hwnd), VOL_I), false) {
-                SetTimer(hwnd, 6, 1200, None);
-            }
+            show_volume(hwnd);
             InvalidateRect(hwnd, null(), 0);
         }
         WM_DROPFILES => on_drop(hwnd, wp as HDROP),
@@ -1070,6 +1083,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             hide_taskbar_if_shown();
             if work_area_drifted() && may_fix_drift() { fix_work_area_drift(hwnd); }
             refresh_status();
+            follow_opacity(); // Windows' own message may not reach an elevated bar
             note_front();
             argus::poll(hwnd); // an Argus readings strip is taken over, followed, or given back here
             if widgets::poll() {
@@ -1134,9 +1148,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_MOUSEWHEEL => {
             add_volume(if (wp >> 16) as i16 > 0 { 2 } else { -2 }); // wheel anywhere on the bar = volume
             press(VOL_I); // the speaker flashes so it is clear what the wheel changed
-            KillTimer(hwnd, 2);
-            if !fly::any_open() && show_tip(vol_tip(), tip_cx(&bar_layout(hwnd), VOL_I), false) {
-                SetTimer(hwnd, 6, 1200, None); // and the level shows above it for a moment
+            if !fly::any_open() {
+                show_volume(hwnd); // and the level shows for a moment
             }
             InvalidateRect(hwnd, null(), 0);
         }
@@ -1404,6 +1417,8 @@ fn main() {
         ChangeWindowMessageFilterEx(hwnd, SH_MSG.get(), MSGFLT_ALLOW, null_mut());
         ChangeWindowMessageFilterEx(hwnd, CALLBACK, MSGFLT_ALLOW, null_mut());
         ChangeWindowMessageFilterEx(hwnd, TB_MSG.get(), MSGFLT_ALLOW, null_mut()); // explorer restarted (it runs unelevated)
+        ChangeWindowMessageFilterEx(hwnd, i18n::style::msg(), MSGFLT_ALLOW, null_mut()); // Settings runs unelevated too
+        ChangeWindowMessageFilterEx(hwnd, winrust_common::choices::open_msg(), MSGFLT_ALLOW, null_mut());
         drop_target::install(hwnd); // OLE drops: a file on an app's button opens with it; WM_DROPFILES stays as well
         ChangeWindowMessageFilterEx(hwnd, WM_COPYDATA, MSGFLT_ALLOW, null_mut());
         let fc = wide("topbar_trayfly");
@@ -1516,7 +1531,7 @@ mod appcommand_tests {
 
 #[cfg(test)]
 mod pin_match_tests {
-    use super::pin_of_other_exe;
+    use super::{pin_of_a_copy, pin_of_other_exe};
 
     #[test]
     fn windows_find_their_pin_across_exes() {
@@ -1529,6 +1544,34 @@ mod pin_match_tests {
         assert!(!pin_of_other_exe(up, "--processStart Slack.exe", "", app, ""));
         assert!(!pin_of_other_exe(r"c:\x\launcher.exe", "", "", app, ""));
         assert!(!pin_of_other_exe("", "", "", app, ""));
+    }
+
+    #[test]
+    fn steams_own_windows_join_its_pin_but_its_games_do_not() {
+        let pin = r"c:\program files (x86)\steam\steam.exe";
+        let of = |exe: &str| pin_of_other_exe(pin, "", "", exe, "");
+        assert!(of(r"c:\program files (x86)\steam\bin\cef\cef.win64\steamwebhelper.exe"));
+        assert!(!of(r"c:\program files (x86)\steam\steamapps\common\portal\portal.exe"));
+        assert!(!of(r"d:\other\bin\steamwebhelper.exe"));
+        assert!(!of(""));
+    }
+
+    #[test]
+    fn another_copy_of_the_pinned_program_joins_its_pin() {
+        let name = |f: &str| match f {
+            r"c:\desk\app\chat.exe" | r"c:\programs\chat\chat.exe" => "Chat",
+            r"c:\a\launcher.exe" => "Game A",
+            r"c:\b\launcher.exe" => "Game B",
+            r"c:\a\tool.exe" | r"c:\b\tool.exe" => "tool", // the files name no product
+            _ => "Same",
+        }.to_string();
+        assert!(pin_of_a_copy(r"c:\desk\app\chat.exe", r"c:\programs\chat\chat.exe", name));
+        assert!(!pin_of_a_copy(r"c:\a\launcher.exe", r"c:\b\launcher.exe", name));
+        assert!(!pin_of_a_copy(r"c:\a\tool.exe", r"c:\b\tool.exe", name));
+        assert!(!pin_of_a_copy(r"c:\a\electron.exe", r"c:\b\electron.exe", name));
+        assert!(!pin_of_a_copy(r"c:\a\javaw.exe", r"c:\b\javaw.exe", name));
+        assert!(!pin_of_a_copy(r"c:\a\x.exe", r"c:\a\y.exe", name));
+        assert!(!pin_of_a_copy("", "", name));
     }
 }
 
@@ -2193,6 +2236,17 @@ mod announce_tests {
         assert!(!left_for_real(true, true, 100)); // the front changed just now: give it a moment
         assert!(!left_for_real(false, true, 5000)); // still shown: a mode switch, wait it out
         assert!(!left_for_real(true, false, 5000)); // no other program's window in front (none, or its own)
+    }
+
+    #[test]
+    fn alt_esc_leaves_a_game_that_stays_on_screen() {
+        use super::{key_expired, left_by_key};
+        assert!(left_by_key(1000, true)); // another program in front: no waiting, even seconds after the key
+        assert!(!left_by_key(1000, false)); // the game itself, or nothing yet
+        assert!(!left_by_key(0, true)); // no key: a mode switch, wait it out
+        assert!(key_expired(1000, 6001, true)); // nothing to switch to: the game kept the front
+        assert!(!key_expired(1000, 3000, true)); // slow to let go
+        assert!(!key_expired(1000, 60_000, false)); // still away from it
     }
 
     #[test]

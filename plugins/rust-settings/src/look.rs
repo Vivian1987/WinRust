@@ -1,7 +1,8 @@
-//! Personalization: the WinRust look (a gallery of styles, own colours, the bar) over the files in %ProgramData%\WinRust
+//! Personalization and Taskbar: the WinRust look (a gallery of styles, own colours, the bar and what it shows) over the files in %ProgramData%\WinRust
 //! that every WinRust program reads. The bar creates most of them elevated; it lets users write them (topbar/src/shared.rs),
 //! an older bar does not, and then a change is refused with a note.
 use super::*;
+use winrust_common::choices::{self, Choice};
 use winrust_common::style::{self as st, ALL, AUTOHIDES, ICON_SIZES, OPACITIES, PALS, SIDES};
 
 /// The gallery: GALLERY_COLS cards a line, each line two rows tall.
@@ -13,22 +14,92 @@ fn write_denied_note() {
     note(t!("Этот параметр пока закрыт для записи: обновите и перезапустите панель задач WinRust.", "This setting cannot be written yet: update and restart the WinRust taskbar.", ja: "この設定はまだ書き込めません。WinRust タスクバーを更新して再起動してください。", pt: "Ainda não é possível gravar: atualize e reinicie a barra WinRust.", zh: "暂时无法写入：请更新并重启 WinRust 任务栏。", es: "Aún no se puede guardar: actualiza y reinicia la barra de WinRust.", de: "Noch nicht beschreibbar: WinRust-Taskleiste aktualisieren und neu starten.", fr: "Écriture impossible : mettez à jour et relancez la barre WinRust.", tr: "Henüz yazılamıyor: WinRust çubuğunu güncelleyip yeniden başlatın.", tw: "暫時無法寫入：請更新並重新啟動 WinRust 工作列。", ko: "아직 쓸 수 없습니다. WinRust 작업 표시줄을 업데이트하고 다시 시작하세요.").to_string());
 }
 
-/// The icons' variant and the rows of the bar's settings, `Op::Look(N)`.
-pub(super) fn bar_rows() -> Vec<Row> {
-    fn row(label: &str, value: fn() -> String, id: u8) -> Row {
-        Row::Cycle(label.into(), value, Op::Look(id))
+/// A row of the bar's settings, `Op::Look(id)`.
+fn row(label: &str, value: fn() -> String, id: u8) -> Row {
+    Row::Cycle(label.into(), value, Op::Look(id))
+}
+
+/// `Op::Look` of the choices all WinRust programs share: this and the place in `choices::ALL`.
+const SHARED: u8 = 20;
+
+fn shared<const N: usize>() -> Row {
+    let c = choices::ALL[N];
+    if c.is_switch() {
+        return Row::Switch(c.title().into(), || Some(choices::ALL[N].is_on()), Op::Look(SHARED + N as u8));
     }
+    row(c.title(), || choices::ALL[N].values()[choices::ALL[N].get() as usize].to_string(), SHARED + N as u8)
+}
+
+/// The icons' variant, under the gallery of styles.
+pub(super) fn icon_row() -> Row {
+    row(t!("Значки программ", "App icons", ja: "アプリのアイコン", pt: "Ícones dos aplicativos", zh: "应用图标", es: "Iconos de las apps", de: "App-Symbole", fr: "Icônes des applications", tr: "Uygulama simgeleri", tw: "應用程式圖示", ko: "앱 아이콘"), value::<7>, 7)
+}
+
+/// How much moves in this window, under the app icons.
+pub(super) fn motion_row() -> Row {
+    shared::<{ Choice::SettingsMotion as usize }>()
+}
+
+/// The Taskbar page: a few rows a group, the rest is one click away in the bar's own window.
+pub(super) fn bar_rows() -> Vec<Row> {
+    const ICON: usize = Choice::ExplorerIcon as usize;
+    const VOLUME: usize = Choice::VolumeStyle as usize;
+    const PLACE: usize = Choice::VolumePlace as usize;
+    const NAMES: usize = Choice::SnipNames as usize;
+    const NOTICE: usize = Choice::NoShotNotice as usize;
+    const CALENDAR: usize = Choice::CalendarJump as usize;
+    const COPIES: usize = Choice::NoJoinCopies as usize;
+    const ALT_ESC: usize = Choice::NoAltEsc as usize;
     vec![
-        row(t!("Значки программ", "App icons", ja: "アプリのアイコン", pt: "Ícones dos aplicativos", zh: "应用图标", es: "Iconos de las apps", de: "App-Symbole", fr: "Icônes des applications", tr: "Uygulama simgeleri", tw: "應用程式圖示", ko: "앱 아이콘"), value::<7>, 7),
-        Row::Header(t!("Панель задач WinRust", "WinRust taskbar", ja: "WinRust タスクバー", pt: "Barra de tarefas WinRust", zh: "WinRust 任务栏", es: "Barra de WinRust", de: "WinRust-Taskleiste", fr: "Barre WinRust", tr: "WinRust görev çubuğu", tw: "WinRust 工作列", ko: "WinRust 작업 표시줄").into()),
+        Row::Header(t!("Вид", "Look", ja: "外観", pt: "Aparência", zh: "外观", es: "Aspecto", de: "Aussehen", fr: "Aspect", tr: "Görünüm", tw: "外觀", ko: "모양").into()),
         row(t!("Положение", "Position", ja: "位置", pt: "Posição", zh: "位置", es: "Posición", tr: "Konum", tw: "位置", ko: "위치"), value::<0>, 0),
-        row(t!("Прятать панель, пока она не нужна", "Hide the bar until needed", ja: "必要なときだけバーを表示", pt: "Esconder a barra até ser necessária", zh: "不用时隐藏任务栏", es: "Ocultar la barra hasta que haga falta", de: "Leiste ausblenden, bis sie gebraucht wird", fr: "Masquer la barre jusqu’à ce qu’elle soit nécessaire", tr: "Gerekene kadar çubuğu gizle", tw: "不使用時自動隱藏工作列", ko: "필요할 때까지 작업 표시줄 숨기기"), value::<1>, 1),
         row(t!("Размер панели", "Bar size", ja: "バーのサイズ", pt: "Tamanho da barra", zh: "任务栏大小", es: "Tamaño de la barra", de: "Größe der Leiste", fr: "Taille de la barre", tr: "Çubuk boyutu", tw: "工作列大小", ko: "작업 표시줄 크기"), value::<2>, 2),
         row(t!("Размер значков", "Icon size", ja: "アイコンのサイズ", pt: "Tamanho dos ícones", zh: "图标大小", es: "Tamaño de los iconos", de: "Symbolgröße", fr: "Taille des icônes", tr: "Simge boyutu", tw: "圖示大小", ko: "아이콘 크기"), value::<3>, 3),
         row(t!("Непрозрачность панели", "Bar opacity", ja: "バーの不透明度", pt: "Opacidade da barra", zh: "任务栏不透明度", es: "Opacidad de la barra", de: "Deckkraft der Leiste", fr: "Opacité de la barre", tr: "Çubuk opaklığı", tw: "工作列不透明度", ko: "작업 표시줄 불투명도"), value::<4>, 4),
+        row(t!("Прятать панель, пока она не нужна", "Hide the bar until needed", ja: "必要なときだけバーを表示", pt: "Esconder a barra até ser necessária", zh: "不用时隐藏任务栏", es: "Ocultar la barra hasta que haga falta", de: "Leiste ausblenden, bis sie gebraucht wird", fr: "Masquer la barre jusqu’à ce qu’elle soit nécessaire", tr: "Gerekene kadar çubuğu gizle", tw: "不使用時自動隱藏工作列", ko: "필요할 때까지 작업 표시줄 숨기기"), value::<1>, 1),
+        Row::Header(t!("Значки программ", "App icons", ja: "アプリのアイコン", pt: "Ícones dos aplicativos", zh: "应用图标", es: "Iconos de las apps", de: "App-Symbole", fr: "Icônes des applications", tr: "Uygulama simgeleri", tw: "應用程式圖示", ko: "앱 아이콘").into()),
         row(t!("Кнопки программ", "App buttons", ja: "アプリのボタン", pt: "Botões dos aplicativos", zh: "应用按钮", es: "Botones de las apps", de: "App-Schaltflächen", fr: "Boutons des applications", tr: "Uygulama düğmeleri", tw: "應用程式按鈕", ko: "앱 버튼"), value::<5>, 5),
         row(t!("Кнопка Пуск", "Start button", ja: "スタート ボタン", pt: "Botão Iniciar", zh: "开始按钮", es: "Botón Inicio", de: "Start-Schaltfläche", fr: "Bouton Démarrer", tr: "Başlat düğmesi", tw: "「開始」按鈕", ko: "시작 버튼"), value::<6>, 6),
+        shared::<ICON>(),
+        shared::<COPIES>(),
+        Row::Header(t!("Громкость", "Volume", ja: "音量", pt: "Volume", zh: "音量", es: "Volumen", de: "Lautstärke", fr: "Volume", tr: "Ses düzeyi", tw: "音量", ko: "볼륨").into()),
+        shared::<VOLUME>(),
+        shared::<PLACE>(),
+        Row::Header(t!("Снимки экрана", "Screenshots", ja: "スクリーンショット", pt: "Capturas de tela", zh: "截图", es: "Capturas de pantalla", de: "Screenshots", fr: "Captures d’écran", tr: "Ekran görüntüleri", tw: "螢幕擷取", ko: "스크린샷").into()),
+        shared::<NAMES>(),
+        shared::<NOTICE>(),
+        Row::Header(t!("Поведение", "Behavior", ja: "動作", pt: "Comportamento", zh: "行为", es: "Comportamiento", de: "Verhalten", fr: "Comportement", tr: "Davranış", tw: "行為", ko: "동작").into()),
+        shared::<CALENDAR>(),
+        shared::<ALT_ESC>(),
+        Row::Item(t!("Все настройки панели…", "All taskbar settings…", ja: "タスクバーのすべての設定…", pt: "Todas as configurações da barra…", zh: "任务栏的全部设置…", es: "Todos los ajustes de la barra…", de: "Alle Einstellungen der Leiste …", fr: "Tous les paramètres de la barre…", tr: "Tüm çubuk ayarları…", tw: "工作列的所有設定…", ko: "작업 표시줄의 모든 설정…").into(), String::new(), Cmd::BarSettings),
     ]
+}
+
+/// Opens the bar's own settings window.
+pub(super) fn open_bar_settings() {
+    let bar = unsafe { FindWindowW(wide("topbar").as_ptr(), null()) };
+    if bar.is_null() {
+        note(t!("Панель задач WinRust не запущена.", "The WinRust taskbar is not running.", ja: "WinRust タスクバーは実行されていません。", pt: "A barra WinRust não está em execução.", zh: "WinRust 任务栏未运行。", es: "La barra de WinRust no está en ejecución.", de: "Die WinRust-Taskleiste läuft nicht.", fr: "La barre WinRust n’est pas lancée.", tr: "WinRust görev çubuğu çalışmıyor.", tw: "WinRust 工作列未執行。", ko: "WinRust 작업 표시줄이 실행 중이 아닙니다.").to_string());
+        return;
+    }
+    unsafe {
+        AllowSetForegroundWindow(ASFW_ANY);
+        PostMessageW(bar, choices::open_msg(), 0, 0);
+    }
+}
+
+/// A click on a switch of these rows.
+pub(super) fn flip(id: u8) {
+    let Some(c) = choices::ALL.get(id.wrapping_sub(SHARED) as usize) else { return };
+    written(c.try_flip());
+}
+
+fn written(res: std::io::Result<()>) {
+    if res.is_err() {
+        write_denied_note();
+    } else {
+        st::broadcast();
+    }
 }
 
 fn value<const N: u8>() -> String {
@@ -41,6 +112,9 @@ pub(super) fn choices(id: u8) -> (Vec<String>, Option<usize>) {
     let off = || t!("Нет", "Off", ja: "オフ", pt: "Não", zh: "关闭", es: "No", de: "Aus", fr: "Non", tr: "Kapalı", tw: "關閉", ko: "끔").to_string();
     let always = || t!("Всегда", "Always", ja: "常に", pt: "Sempre", zh: "始终", es: "Siempre", de: "Immer", fr: "Toujours", tr: "Her zaman", tw: "一律", ko: "항상").to_string();
     let pct = |v: &[u8]| v.iter().map(|v| format!("{v} %")).collect::<Vec<_>>();
+    if let Some(c) = choices::ALL.get(id.wrapping_sub(SHARED) as usize) {
+        return (c.values().into_iter().map(str::to_string).collect(), Some(c.get() as usize));
+    }
     match id {
         0 => (vec![
             t!("Снизу", "Bottom", ja: "下", pt: "Embaixo", zh: "底部", es: "Abajo", de: "Unten", fr: "Bas", tr: "Alt", tw: "底部", ko: "아래").into(),
@@ -73,17 +147,21 @@ pub(super) fn choose(id: u8, i: usize) {
         1 => AUTOHIDES.get(i).copied().map_or(Ok(()), st::try_set_autohide_mode),
         2 => st::BAR_SIZES.get(i).copied().map_or(Ok(()), st::try_set_bar_size),
         3 => ICON_SIZES.get(i).copied().map_or(Ok(()), st::try_set_icon_size),
-        4 => OPACITIES.get(i).copied().map_or(Ok(()), st::try_set_bar_opacity),
+        4 => OPACITIES.get(i).copied().map_or(Ok(()), |v| {
+            if v < 100 {
+                st::allow_transparency();
+            }
+            st::try_set_bar_opacity(v)
+        }),
         5 => st::try_set_align_left(i == 1),
         6 => st::try_set_start_left(i == 1),
         7 => winrust_common::icons::try_set_variant(i as u8),
-        _ => return,
+        _ => match choices::ALL.get(id.wrapping_sub(SHARED) as usize) {
+            Some(c) => c.try_set(i as u8),
+            None => return,
+        },
     };
-    if res.is_err() {
-        write_denied_note();
-    } else {
-        st::broadcast();
-    }
+    written(res);
 }
 
 /// The column of `n` under `x` in a band from `left` to `right`.

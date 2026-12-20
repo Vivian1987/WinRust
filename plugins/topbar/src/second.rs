@@ -147,12 +147,11 @@ unsafe fn crisp_icon(b: &Btn, fallback: HICON) -> HICON {
             let pin = PINS.with_borrow(|pins| pins.get(p).map(|p| (p.lnk.clone(), p.target.clone(), p.file_manager)));
             pin.map_or(null_mut(), |(lnk, target, file_manager)| {
                 // the pin of a file manager that replaces Explorer takes its icon from that program, as `load_pins` does
-                let lnk = if file_manager { wide(&target) } else { lnk };
                 let name = format!("pin:{}", wstr_of(&lnk));
                 if let Some(ic) = ICONS.with_borrow(|m| m.get(&key).and_then(|m| m.get(&name)).copied()) {
                     return ic;
                 }
-                let ic = lnk_icon(&lnk, &target);
+                let ic = if file_manager { manager_icon(&target) } else { lnk_icon(&lnk, &target) };
                 ICONS.with_borrow_mut(|m| m.entry(key).or_default().insert(name, ic));
                 ic
             })

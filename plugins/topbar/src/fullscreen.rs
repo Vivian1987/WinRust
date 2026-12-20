@@ -20,6 +20,17 @@ pub(super) fn left_for_real(minimized: bool, other_program_in_front: bool, stabl
     minimized && other_program_in_front && stable_ms >= FRONT_STABLE_MS
 }
 
+/// Alt+Tab or Alt+Esc left the full screen window at `left` (0: no), and a window of another program is in front: that was the
+/// user, however long the game took to let go. Alt+Esc does not minimize the game, it only goes behind the others.
+pub(super) fn left_by_key(left: u64, other_program_in_front: bool) -> bool {
+    left != 0 && other_program_in_front
+}
+
+/// Whether such a key press no longer counts: the full screen window has kept the front for a while after it, or is closed.
+pub(super) fn key_expired(left: u64, now: u64, front_or_closed: bool) -> bool {
+    front_or_closed && now.saturating_sub(left) > 5000
+}
+
 /// How long `fg` has held the front, when it is an ordinary shown window of another program than `w`.
 unsafe fn front_of_another_program(w: HWND, fg: HWND) -> Option<u64> {
     let now = now_ms();
@@ -110,8 +121,14 @@ pub(super) unsafe fn fg_covers(bar: HWND) -> Option<RECT> {
     // A fullscreen game brought back with Alt+Tab gets the foreground while still minimized and only then switches the screen
     // over: if the bar stayed on top then, the game lost fullscreen again. The window that was fullscreen counts as such
     // while it comes back, and so does any Direct3D game Windows itself reports as fullscreen.
+    // Not while the user has gone to another window with the keys, though: Windows goes on reporting some games for seconds.
+    let game = FS_WND.get() as HWND;
+    if key_expired(FS_LEFT.get(), now_ms(), fg == game || IsWindow(game) == 0) {
+        FS_LEFT.set(0);
+    }
+    let left = left_by_key(FS_LEFT.get(), !game.is_null() && front_of_another_program(game, fg).is_some());
     let mut quns = 0;
-    if windows_sys::Win32::UI::Shell::SHQueryUserNotificationState(&mut quns) >= 0 && quns == 3 {
+    if !left && windows_sys::Win32::UI::Shell::SHQueryUserNotificationState(&mut quns) >= 0 && quns == 3 {
         return Some(m); // QUNS_RUNNING_D3D_FULL_SCREEN
     }
     if IsIconic(fg) != 0 {
@@ -179,7 +196,7 @@ pub(super) unsafe fn fs_settled(now_fs: bool) -> bool {
     // minimized or hidden, and another program's window has held the front for a moment: the user left it, no waiting (a
     // game that only switches modes keeps its window shown)
     let front = front_of_another_program(w, GetForegroundWindow());
-    if !w.is_null() && left_for_real(IsIconic(w) != 0 || IsWindowVisible(w) == 0, front.is_some(), front.unwrap_or(0)) {
+    if !w.is_null() && (left_by_key(FS_LEFT.get(), front.is_some()) || left_for_real(IsIconic(w) != 0 || IsWindowVisible(w) == 0, front.is_some(), front.unwrap_or(0))) {
         FS_OFF.set(0);
         return false;
     }
