@@ -196,6 +196,7 @@ pub(super) fn quick_menu(h: HWND, paths: &[PathBuf], extra: &[(u32, &str)], at: 
         add(MENU_CUT, "\u{E8C6}", t!("Вырезать", "Cut", ja: "切り取り", pt: "Recortar", zh: "剪切", es: "Cortar", de: "Ausschneiden", fr: "Couper"));
         add(MENU_COPY, "\u{E8C8}", t!("Копировать", "Copy", ja: "コピー", pt: "Copiar", zh: "复制", es: "Copiar", de: "Kopieren", fr: "Copier", tr: "Kopyala", tw: "複製"));
         add(MENU_COPY_PATH, "\u{E71B}", copy_path_label());
+        if lan_share::enabled() { add(MENU_LAN_QR, "\u{ED14}", lan_share::label()); }
         reuse(MENU_RENAME, "\u{E8AC}");
         add(MENU_DELETE, "\u{E74D}", t!("Удалить", "Delete", ja: "削除", pt: "Excluir", zh: "删除", es: "Eliminar", de: "Löschen", fr: "Supprimer", tr: "Sil", tw: "刪除"));
         menu::sep(m);
@@ -264,6 +265,14 @@ pub(super) fn item_menu(h: HWND, dir: &Path, paths: &[PathBuf], at: Option<POINT
         Ok(sh::MenuChoice::Custom(MENU_OPEN_WITH)) => openwith::open_with(h, &paths[0]),
         Ok(sh::MenuChoice::Custom(id @ (MENU_CUT | MENU_COPY))) => if let Err(e) = sh::clip_set(h, paths, id == MENU_CUT) { warn(h, &e.message()) },
         Ok(sh::MenuChoice::Custom(MENU_COPY_PATH)) => if let Err(e) = sh::clip_text(h, &path_text(paths)) { warn(h, &e.message()) },
+        Ok(sh::MenuChoice::Custom(MENU_LAN_QR)) => {
+            let save_dir = match paths {
+                [single] if single.is_dir() => single.clone(),
+                _ if dir.is_dir() => dir.to_path_buf(),
+                _ => paths.first().and_then(|p| p.parent()).filter(|p| p.is_dir()).map(Path::to_path_buf).unwrap_or_else(|| dir.to_path_buf()),
+            };
+            lan_share::launch(h, paths.to_vec(), save_dir);
+        }
         Ok(sh::MenuChoice::Custom(MENU_DELETE)) | Ok(sh::MenuChoice::Delete) => {
             delete_in_background(h, paths);
         }
