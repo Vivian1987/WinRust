@@ -103,6 +103,13 @@ struct Net {
     g: windows_sys::core::GUID, // the adapter that sees it
 }
 
+/// Auth algorithms whose unsaved network takes the personal passphrase prompt: WPA (4),
+/// WPA2 (7) and SAE (9). WPA3 Enterprise 192 (8) and other enterprise ones need credentials
+/// only Windows settings can ask for, so they go there (#1339).
+fn personal_passphrase(auth: i32) -> bool {
+    matches!(auth, 4 | 7 | 9)
+}
+
 struct Conn {
     ssid: String,
     auth: i32,
@@ -1608,7 +1615,7 @@ unsafe fn run_act(a: Act, rect: RECT, x: i32) {
                 start_connecting(&ssid);
             } else if !secure {
                 NETS.with_borrow(|l| wifi_join(&l[i], ""));
-            } else if matches!(auth, 4 | 7 | 8 | 9) {
+            } else if personal_passphrase(auth) {
                 PASS.set(Some((i, String::new())));
             } else {
                 open(&wide("ms-settings:network-wifi"));
@@ -2663,3 +2670,17 @@ mod flyout_pos_tests {
     }
 }
 
+#[cfg(test)]
+mod auth_routing_tests {
+    use super::personal_passphrase;
+
+    #[test]
+    fn enterprise_192_does_not_take_the_personal_prompt() {
+        for personal in [4, 7, 9] {
+            assert!(personal_passphrase(personal), "auth {personal} is a personal network");
+        }
+        for enterprise in [8, 11, 5, 6] {
+            assert!(!personal_passphrase(enterprise), "auth {enterprise} must go to Windows settings");
+        }
+    }
+}
