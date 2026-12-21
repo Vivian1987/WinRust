@@ -210,6 +210,7 @@ enum Cmd {
     AddExclusion,
     /// Removes a Defender path exclusion after a second click.
     RemoveExclusion(String),
+    Url(String),
 }
 
 const CONFIRM_SECS: u32 = 15;

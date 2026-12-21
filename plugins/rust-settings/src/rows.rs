@@ -37,6 +37,10 @@ pub(super) fn wifi_note(n: &wifi::Net) -> String {
 pub(super) fn network_rows() -> Vec<Row> {
     let mut rows = vec![];
     let adapters = net::adapters();
+    // connected but Windows sees no internet: the state a captive portal leaves behind. Asked on every build of the
+    // page (the page is rebuilt every few seconds while it is open), so the probe pauses once the page is left.
+    let offline = adapters.iter().any(|a| a.up && a.internet == Some(false));
+    let portal = winrust_common::portal::update(offline);
     if !adapters.is_empty() {
         rows.push(Row::Header(t!("Подключения", "Connections", ja: "接続", pt: "Conexões", zh: "连接", es: "Conexiones", de: "Verbindungen", fr: "Connexions", tr: "Bağlantılar", tw: "連線").into()));
     }
@@ -54,7 +58,18 @@ pub(super) fn network_rows() -> Vec<Row> {
         rows.push(Row::Switch(label, radio_on, Op::Radio));
         for n in wifi::list().into_iter().take(12) {
             let note = wifi_note(&n);
+            let connected = n.connected;
             rows.push(Row::Wifi(n, note));
+            if connected
+                && let Some(url) = portal.as_ref()
+            {
+                // a captive portal (campus Wi-Fi): the login page sits right under the network, as in Windows
+                rows.push(Row::Item(
+                    t!("Требуется вход", "Sign in required", ja: "サインインが必要です", pt: "É necessário entrar", zh: "需要登录", es: "Es necesario iniciar sesión", de: "Anmeldung erforderlich", fr: "Connexion requise", tr: "Oturum açmanız gerekiyor", tw: "需要登入").into(),
+                    t!("открыть страницу входа", "open login page", ja: "ログイン ページを開く", pt: "abrir página de login", zh: "点击打开登录页", es: "abrir página de inicio de sesión", de: "Anmeldeseite öffnen", fr: "ouvrir la page de connexion", tr: "oturum açma sayfasını aç", tw: "開啟登入頁面").into(),
+                    Cmd::Url(url.clone()),
+                ));
+            }
         }
         if wifi::DENIED.load(std::sync::atomic::Ordering::Relaxed) {
             rows.push(Row::Info(t!("Список сетей скрыт Windows", "Windows hides the networks", ja: "Windows がネットワークを非表示にしています", pt: "O Windows oculta as redes", zh: "Windows 隐藏了网络列表", es: "Windows oculta las redes", de: "Windows blendet die Netzwerke aus", fr: "Windows masque les réseaux", tr: "Windows ağları gizliyor", tw: "Windows 已隱藏網路清單").into(), t!("включите геолокацию для приложений", "turn on location for desktop apps", ja: "アプリの位置情報を有効にしてください", pt: "ative a localização para aplicativos", zh: "请为桌面应用开启定位", es: "activa la ubicación para las aplicaciones de escritorio", de: "Standort für Desktop-Apps aktivieren", fr: "activez la localisation pour les applications de bureau", tr: "masaüstü uygulamaları için konumu aç", tw: "請為桌面應用程式開啟位置權限").into()));

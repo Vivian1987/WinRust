@@ -63,6 +63,7 @@ enum Act {
     BtOff(usize),
     Net(usize),
     NetOff, // the connected network's Disconnect button (shown on hover)
+    Portal, // the captive portal's login link, inside the connected network's card
     Ctx(u8), // an item of the Wi-Fi panel's right-click menu
     Settings(&'static str),
     Menu(u8),
@@ -118,6 +119,7 @@ const WIFI_CHANGED: u32 = WM_APP + 2;
 const BRIGHTNESS_CHANGED: u32 = WM_APP + 3;
 const RADIOS_CHANGED: u32 = WM_APP + 4;
 const BT_CHANGED: u32 = WM_APP + 5;
+const PORTAL_CHANGED: u32 = WM_APP + 6;
 static BT_NOTE: Mutex<Option<String>> = Mutex::new(None);
 static READ_TARGET: AtomicIsize = AtomicIsize::new(0);
 const ROWS: usize = 10;
@@ -163,6 +165,7 @@ thread_local! {
     static SEL: Cell<usize> = const { Cell::new(0) }; // Start: the row Enter opens (arrow keys move it)
     static CHOSEN: Cell<bool> = const { Cell::new(false) }; // Start: an arrow explicitly chose SEL; otherwise favourites lead
     static OVER: Cell<Option<Act>> = const { Cell::new(None) };
+    static PORTAL_SHOWN: Cell<bool> = const { Cell::new(false) }; // the Wi-Fi panel was last laid out with the sign-in line
     static DRAG: Cell<u8> = const { Cell::new(0) }; // 0 none, 1 volume slider, 2 brightness slider
     static MENU_X: Cell<i32> = const { Cell::new(0) };
     static CAL_MINI: Cell<bool> = const { Cell::new(false) }; // the calendar shows the month alone (opened from the island's date)
@@ -212,6 +215,10 @@ fn bt_devices_changed() {
 
 /// A radio operation has finished. Ask the current panel for a fresh list, never publish old data.
 pub(crate) fn wifi_changed() { wake_reads(WIFI_CHANGED); }
+
+/// The captive-portal probe found (or lost) a login page while the Wi-Fi panel was already open: re-measure the
+/// panel so the extra sign-in line is not clipped, and repaint.
+pub(crate) fn portal_changed() { wake_reads(PORTAL_CHANGED); }
 
 /// A Bluetooth connect/disconnect finished. Ask the current panel for a fresh list.
 pub(crate) fn bt_changed() { wake_reads(BT_CHANGED); }
@@ -526,6 +533,9 @@ fn rects(k: Kind) -> Vec<(RECT, Act)> {
             if let Some(i) = NETS.with_borrow(|n| n.iter().position(|n| n.connected)) {
                 let (t, b) = rows[i];
                 v.push((r(w - 12 - 108, t + 14, w - 24, b - 14), Act::NetOff));
+                if winrust_common::portal::current().is_some() {
+                    v.push((r(12, t + 60, w - 120, b), Act::Portal));
+                }
             }
             v.push((r(w - 58, 18, w - 16, 42), Act::WifiSwitch));
             if NETS.with_borrow(|n| !n.is_empty()) || WIFI.get() >= 0 {
@@ -1423,6 +1433,18 @@ unsafe fn run_act(a: Act, rect: RECT, x: i32) {
                 InvalidateRect(FH.get(), null(), 0);
             }
         }
+        Act::Portal => {
+            if let Some(u) = winrust_common::portal::current() {
+                // de-elevated (the bar runs as admin) through the shell; the column is the browser's own window,
+                // so AllowSetForegroundWindow above covers it. No default browser: say so instead of closing silently.
+                if winrust_common::launch::url(&u) {
+                    close();
+                } else {
+                    NOTE.set(t!("Не удалось открыть страницу входа: браузер по умолчанию не настроен", "Could not open the login page: no default browser is set up", zh: "无法打开登录页：未设置默认浏览器", tw: "無法開啟登入頁面：未設定預設瀏覽器").into());
+                    InvalidateRect(FH.get(), null(), 0);
+                }
+            }
+        }
         Act::WifiScan => {
             SCAN_SPIN.set(now_ms());
             SCAN_NETWORKS.set(true);
@@ -1772,6 +1794,10 @@ unsafe fn proc_at(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         READS_READY => deliver_reads(hw, k),
         WIFI_CHANGED if matches!(k, Kind::Quick | Kind::Wifi) => networks_changed(),
         BT_CHANGED if k == Kind::Bt => bt_devices_changed(),
+        PORTAL_CHANGED if k == Kind::Wifi => {
+            resize_state_panel(hw, k);
+            InvalidateRect(hw, null(), 0);
+        }
         BRIGHTNESS_CHANGED if k == Kind::Quick => {
             BRIGHT_READ.with_borrow_mut(ReadSlot::refresh);
             deliver_reads(hw, k);

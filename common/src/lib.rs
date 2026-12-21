@@ -33,6 +33,7 @@ pub mod mods;
 pub mod motion;
 pub mod place;
 pub mod policy;
+pub mod portal;
 pub mod power;
 pub mod proc;
 #[cfg(feature = "radios")]

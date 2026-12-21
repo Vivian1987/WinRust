@@ -392,6 +392,12 @@ pub(super) unsafe fn run_cmd(hwnd: HWND, label: &str, cmd: Cmd) {
                             }
                         }
                     }
+                    Cmd::Url(url) => {
+                        // de-elevated (rust-settings runs as admin): a plain-HTTP portal URL must not open an elevated browser
+                        if !winrust_common::launch::url(&url) {
+                            say(t!("Не удалось открыть страницу входа: браузер по умолчанию не настроен", "Could not open the login page: no default browser is set up", zh: "无法打开登录页：未设置默认浏览器", tw: "無法開啟登入頁面：未設定預設瀏覽器").into());
+                        }
+                    }
                     Cmd::EmptyBin => {
                         if ext::empty_bin(hwnd) {
                             say(t!("Корзина очищена", "Recycle Bin emptied", ja: "ごみ箱を空にしました", pt: "Lixeira esvaziada", zh: "回收站已清空", es: "Papelera de reciclaje vaciada", de: "Papierkorb geleert", fr: "Corbeille vidée", tr: "Geri Dönüşüm Kutusu boşaltıldı", tw: "資源回收筒已清空").into());

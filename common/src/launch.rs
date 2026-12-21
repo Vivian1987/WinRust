@@ -346,6 +346,16 @@ fn as_session_user(cmdline: &str) -> bool {
     }
 }
 
+/// Opens `target` (an http/https URL) with the user's default browser. From an elevated caller (rust-settings and the
+/// bar run as admin) it goes through explorer.exe so the browser is started with the desktop user's normal token,
+/// never elevated to the level of the WinRust process. False when nothing could be started (no handler registered).
+pub fn url(target: &str) -> bool {
+    if elevated() && Command::new("explorer.exe").arg(target).spawn().is_ok() {
+        return true;
+    }
+    shell_execute(target)
+}
+
 /// The shell's own "open" association: the last resort, and the normal way for `.msc` / `.bat`.
 fn shell_execute(target: &str) -> bool {
     shell_execute_args(target, "")

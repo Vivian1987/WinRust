@@ -419,6 +419,13 @@ pub(super) unsafe fn paint_wifi(dc: HDC, k: Kind, w: i32, f_txt: HFONT, f_small:
     let g = |a: Act, rc: RECT, from: u32, to: u32, rad: i32| glow(dc, rc.top * 4096 + rc.left + 1_000_000, hot(a), rc, from, to, rad);
         let on = NETS.with_borrow(|n| !n.is_empty()) || WIFI.get() >= 0;
         let state = net();
+        // connected without internet: look for a captive portal's login page (matters on campus / hotel Wi-Fi)
+        let portal = winrust_common::portal::update(matches!(state, Link::NoInternet(_)));
+        if k == Kind::Wifi && portal.is_some() != crate::fly::PORTAL_SHOWN.get() {
+            // the probe answered after the panel was already open: the card grew a sign-in line, so ask for a relayout
+            crate::fly::PORTAL_SHOWN.set(portal.is_some());
+            crate::fly::portal_changed();
+        }
         // header: the title, and a status line only when it says something the list does not
         let note = NOTE.with_borrow(|n| n.clone());
         let sub = if !note.is_empty() {
@@ -564,6 +571,22 @@ pub(super) unsafe fn paint_wifi(dc: HDC, k: Kind, w: i32, f_txt: HFONT, f_small:
                         text(dc, &n.ssid, RECT { left: rc.left + sc(48), top: cy - sc(19), right, bottom: cy + sc(1) }, ink(pal().text), DT_LEFT);
                         SelectObject(dc, f_small);
                         text(dc, &sub, RECT { left: rc.left + sc(48), top: cy, right, bottom: cy + sc(18) }, ink(sub_c), DT_LEFT);
+                    }
+                    if n.connected && portal.is_some() {
+                        // captive portal: the login link sits inside the connected network's card, under its status
+                        SelectObject(dc, f_semi);
+                        let link = t!("Требуется вход · нажмите, чтобы войти", "Sign in required · click to sign in", ja: "サインインが必要です · クリックしてサインイン", pt: "É necessário entrar · clique para entrar", zh: "需要登录 · 点击登录", es: "Es necesario iniciar sesión · haga clic para iniciar sesión", de: "Anmeldung erforderlich · zum Anmelden klicken", fr: "Connexion requise · cliquez pour vous connecter", tr: "Oturum açmanız gerekiyor · oturum açmak için tıklayın", tw: "需要登入 · 點擊登入");
+                        let hovered = hot(Act::Portal);
+                        text(dc, link, RECT { left: rc.left + sc(48), top: cy + sc(18), right: rc.right - sc(120), bottom: rc.bottom - sc(6) }, ink(if hovered { pal().text } else { pal().accent }), DT_LEFT);
+                        if hovered {
+                            // underline the link under the pointer
+                            let mut tr = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+                            let wd = wide(link);
+                            DrawTextW(dc, wd.as_ptr(), -1, &mut tr, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+                            let tw = (tr.right - tr.left).min(rc.right - sc(120) - rc.left - sc(48));
+                            let ty = rc.bottom - sc(8);
+                            fill(dc, RECT { left: rc.left + sc(48), top: ty, right: rc.left + sc(48) + tw, bottom: ty + sc(1) }, pal().accent, 0);
+                        }
                     }
                     if busy {
                         // an indeterminate bar sliding along the row's bottom edge

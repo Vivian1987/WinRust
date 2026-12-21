@@ -292,8 +292,9 @@ pub(super) fn wifi_rows() -> (Vec<(i32, i32)>, Option<i32>, i32) {
         let (mut y, mut rows, mut label) = (64, vec![], None);
         for net in n.iter() {
             if net.connected {
-                rows.push((y, y + 60));
-                y += 74;
+                let extra = if winrust_common::portal::current().is_some() { 24 } else { 0 }; // room for the login line
+                rows.push((y, y + 60 + extra));
+                y += 74 + extra;
             } else {
                 if label.is_none() {
                     label = Some(y);
