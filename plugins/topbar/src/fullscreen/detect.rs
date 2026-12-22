@@ -5,7 +5,7 @@ const FRONT_STABLE_MS: u64 = 200;
 /// A full screen window that is minimized or hidden while another program's window holds the front has been left (Win key,
 /// Win+D, the game stepped aside): no game mode switch looks like that, so the bar need not wait out the settling time.
 /// `stable_ms` is how long that other window has held the front.
-pub(super) fn left_for_real(minimized: bool, other_program_in_front: bool, stable_ms: u64) -> bool {
+pub(crate) fn left_for_real(minimized: bool, other_program_in_front: bool, stable_ms: u64) -> bool {
     minimized && other_program_in_front && stable_ms >= FRONT_STABLE_MS
 }
 
@@ -43,7 +43,7 @@ pub(crate) unsafe fn quns_fullscreen() -> bool {
 
 /// Does a fullscreen window keep its monitor while `fg` has the focus? Yes unless something else was brought up on that
 /// very monitor: working on another screen does not end a video or a game on this one.
-pub(super) fn keeps_fullscreen(is_fg: bool, fg_is_desktop: bool, fg_on_its_monitor: bool) -> bool {
+pub(crate) fn keeps_fullscreen(is_fg: bool, fg_is_desktop: bool, fg_on_its_monitor: bool) -> bool {
     is_fg || fg_is_desktop || !fg_on_its_monitor
 }
 
