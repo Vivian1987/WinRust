@@ -2,10 +2,10 @@ use super::*;
 use super::actions::{menu, opacity, passthrough, zoom};
 
 pub(super) struct PinState {
-    bmp: HBITMAP,
-    src_w: i32,
-    src_h: i32,
-    full: Option<(i32, i32)>,
+    pub(super) bmp: HBITMAP,
+    pub(super) src_w: i32,
+    pub(super) src_h: i32,
+    pub(super) full: Option<(i32, i32)>,
 }
 
 /// Spawns a lightweight always-on-top draggable and resizable preview window showing the captured snip.
