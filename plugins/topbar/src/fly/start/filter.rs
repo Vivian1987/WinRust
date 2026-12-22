@@ -1,6 +1,7 @@
 //! Start menu search filtering, Windows recent history, and keyboard/Enter target selection.
 
 use super::*;
+use winrust_common::apps::score_pre;
 use super::catalog::grouped;
 use super::favorites::pin_alive;
 use super::layout::pick_recent;

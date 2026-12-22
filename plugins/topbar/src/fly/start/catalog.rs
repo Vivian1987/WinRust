@@ -120,10 +120,3 @@ pub(super) fn catalog() -> Vec<(String, String, Option<String>, u64)> {
 pub fn apps_folder() -> Vec<(String, String)> {
     winrust_common::apps::apps_folder()
 }
-
-/// Zero-allocation scorer on precomputed lowercase name and word initials (the search card ranks apps with it too).
-pub(super) use winrust_common::apps::score_pre;
-
-/// How well an app name matches the query (both lower-case): 0 the name starts with it, 1 a word does, 2 the word
-/// initials do ("vsc" = Visual Studio Code), 3 it is somewhere inside; None = no match.
-#[cfg_attr(not(test), allow(dead_code))]

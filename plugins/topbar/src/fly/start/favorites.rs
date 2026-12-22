@@ -2,7 +2,7 @@
 
 use super::*;
 use super::layout::row_h;
-use super::layout::{CAP_H, born_of};
+use super::layout::CAP_H;
 
 pub(in crate::fly) const FAV_H: i32 = 104; // the first row, with the room for the hairline under the tiles
 pub(in crate::fly) const FAV_ROW: i32 = 96; // every further row

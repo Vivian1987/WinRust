@@ -1,7 +1,11 @@
 //! Start menu pin persistence, drag-drop file pinning, and loose exe search.
 
 use super::*;
+use winrust_common::apps::score_pre;
 
+/// How well an app name matches the query (both lower-case): 0 the name starts with it, 1 a word does, 2 the word
+/// initials do ("vsc" = Visual Studio Code), 3 it is somewhere inside; None = no match.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(in crate::fly) fn score(name: &str, q: &str) -> Option<u8> {
     let initials: String = name.split(|c: char| !c.is_alphanumeric()).filter_map(|w| w.chars().next()).collect();
     score_pre(name, &initials, q, q.chars().count())
