@@ -1,5 +1,7 @@
 //! topbar: unit tests split out of main.rs.
 
+use super::*;
+
 #[cfg(test)]
 mod floating_bar_tests {
     use crate::{i18n::style::Side, Style};
