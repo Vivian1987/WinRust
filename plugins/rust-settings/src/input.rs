@@ -40,7 +40,7 @@ pub(super) fn click(x: i32, y: i32, cw: i32) -> Option<Act> {
             Row::Cycle(_, _, op) => Some(Act::Do(*op)),
             Row::Slider(_, src) => {
                 let (l, r) = track(cw, a.dpi);
-                (x >= l - p(12) && x <= r + p(12)).then(|| Act::Volume(slider_value(x, l, r), *src))
+                (x >= l - p(12) && x <= r + p(12)).then(|| Act::Volume(slider_value(x, l, r, a.dpi), *src))
             }
             Row::Item(_, _, cmd) => Some(Act::Cmd(cmd.clone())),
             Row::Arrange(_) => Some(Act::Arr(x, y)),
@@ -121,6 +121,14 @@ pub(super) unsafe fn display_or_mute(_hwnd: HWND, op: Op) {
         Op::WinRustAutoUpdate => {
             if let Some(on) = winrust_autoupdate_on() {
                 set_winrust_autoupdate(!on);
+            }
+        }
+        Op::DeskPc => {
+            // the file manager's desktop keeps This PC unless this marker stands (patch 1); its own
+            // View menu writes the same file. The desktop picks it up at its next reload.
+            if let Some(app) = std::env::var_os("APPDATA") {
+                let m = std::path::PathBuf::from(app).join(r"WinRust\desktop-pc-hidden.txt");
+                if m.is_file() { let _ = std::fs::remove_file(&m); } else { let _ = std::fs::write(&m, ""); }
             }
         }
         Op::WinRustNotifyOnly => {

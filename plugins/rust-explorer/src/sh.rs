@@ -754,7 +754,10 @@ fn selection_ui<T: Interface>(h: HWND, paths: &[PathBuf], desktop: bool) -> Resu
 
 const CMIC_MASK_ASYNCOK: u32 = 0x0010_0000;
 const CMIC_MASK_NOASYNC: u32 = 0x0000_0100;
-const QUERY_TIMEOUT_MS: u64 = 4_000;
+// A first query can take a long time on a machine with slow shell extensions (NVIDIA, antivirus overlays): the
+// menu waits up to this long before it gives up on its own (patch 1: was 4 s, which silently dropped the whole
+// menu on exactly those machines, so the third-party entries never showed). Esc still closes the wait at once.
+const QUERY_TIMEOUT_MS: u64 = 30_000;
 
 #[derive(Clone)]
 enum MenuMessages {
@@ -1000,8 +1003,14 @@ fn wait_menu_event(done_ev: windows_sys::Win32::Foundation::HANDLE, ready: &std:
         unsafe {
             let mut msg: MSG = std::mem::zeroed();
             // Keep the main window painting and responsive to DWM/SendMessage while QueryContextMenu runs off-thread.
+            // Mouse move and cursor shapes are pumped too (patch 1): the window keeps hover-painting and keeps the
+            // right pointer while the shell menu is open, instead of sitting there with a stalled look. Mouse buttons
+            // stay out: a click must not re-enter our own menus while the shell menu is up.
             while PeekMessageW(&mut msg, std::ptr::null_mut(), WM_PAINT, WM_PAINT, PM_REMOVE) != 0 { DispatchMessageW(&msg); }
             while PeekMessageW(&mut msg, std::ptr::null_mut(), WM_TIMER, WM_TIMER, PM_REMOVE) != 0 { DispatchMessageW(&msg); }
+            while PeekMessageW(&mut msg, std::ptr::null_mut(), 0x20, 0x20, PM_REMOVE) != 0 { DispatchMessageW(&msg); } // WM_SETCURSOR
+            while PeekMessageW(&mut msg, std::ptr::null_mut(), 0x200, 0x200, PM_REMOVE) != 0 { DispatchMessageW(&msg); } // WM_MOUSEMOVE
+            while PeekMessageW(&mut msg, std::ptr::null_mut(), 0x101, 0x101, PM_REMOVE) != 0 { DispatchMessageW(&msg); } // WM_KEYUP
             while PeekMessageW(&mut msg, std::ptr::null_mut(), WM_KEYDOWN, WM_KEYDOWN, PM_REMOVE) != 0 {
                 if msg.wParam == 0x1B && !ready.load(Relaxed) {
                     cancelled.store(true, Relaxed);

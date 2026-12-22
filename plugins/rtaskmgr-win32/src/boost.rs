@@ -1,4 +1,4 @@
-//! Страница «Ускорение»: профили «Игра»/«Работа», кэш памяти, лишние процессы оболочки и группы debloat
+//! Страница «Твикеры»: профили «Игра»/«Работа», кэш памяти, лишние процессы оболочки и группы debloat
 //! (апдейтеры, исключения Defender, NTFS, блокировка рекламы в hosts, фоновая работа, VBS). Всё обратимо; долгие действия идут в фоновом потоке,
 //! результат забирает такт окна (`take_done`).
 use crate::sys;
@@ -123,6 +123,49 @@ fn debloat_applied(group: &str) -> bool {
     program_data().join("winrust-debloat").join(format!("undo-{group}.txt")).is_file()
 }
 
+/// The debloat state the undo files do not know about: a reinstall leaves the Windows side as it was
+/// while the files are gone, and the row then read as Off while the system was still set (patch 1).
+/// Each group answers from its own artifacts on the system — cheap reads only: `state` runs every tick.
+fn applied_without_file(g: &str) -> bool {
+    match g {
+        "dns" => hosts_marked(),
+        "updaters" => UPD_SERVICES.iter().any(|s| winrust_common::svc::start_mode(s) == Some("disabled")),
+        "defender" => a_defender_exclusion(),
+        _ => false,
+    }
+}
+
+/// The updater services debloat turns off (the list lives in debloat's own source); one of them
+/// sitting disabled says the group is set, whoever did it.
+const UPD_SERVICES: [&str; 9] = ["AdobeARMservice", "AdobeUpdateService", "AGSService", "AGMService", "MozillaMaintenance", "dbupdate", "dbupdatem", "ccleaner", "ccleanerm"];
+
+/// debloat marks its hosts block with two comment lines; the opening one is proof enough.
+fn hosts_marked() -> bool {
+    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    std::fs::read(PathBuf::from(root).join(r"System32\drivers\etc\hosts")).map(|b| has_hosts_marker(&b)).unwrap_or(false)
+}
+
+/// Pure so the marker search is testable without Windows.
+fn has_hosts_marker(bytes: &[u8]) -> bool {
+    let m = b"# >>> WinRust DNS block >>>";
+    bytes.windows(m.len()).any(|w| w == m)
+}
+
+/// Defender exclusions live in the registry with the path as the value's name: one of our build
+/// cache folders present there says the group is set (Get-MpPreference would ask PowerShell on
+/// every tick — the registry read is what the exclusions are behind).
+fn a_defender_exclusion() -> bool {
+    let key = &winrust_common::reg::user_path(r"HKLM\SOFTWARE\Microsoft\Windows Defender\Exclusions\Paths");
+    let Some(home) = std::env::var_os("USERPROFILE") else { return false };
+    for d in [".cargo", ".rustup", r".nuget\packages"] {
+        let p = PathBuf::from(&home).join(d);
+        if p.is_dir() && winrust_common::reg::exists(key, Some(&p.display().to_string())) {
+            return true;
+        }
+    }
+    false
+}
+
 pub fn state(id: Id, is_admin: bool) -> State {
     if BUSY.lock().unwrap().contains(&id) {
         return State::Busy;
@@ -144,7 +187,7 @@ pub fn state(id: Id, is_admin: bool) -> State {
         // still "on" while an undo file exists, so that it can be turned off
         Id::Defender if !debloat_applied("defender") && !winrust_common::svc::exists("WinDefend") => State::Unavailable(t!("Microsoft Defender не установлен", "Microsoft Defender is not installed", ja: "Microsoft Defender がインストールされていません", pt: "o Microsoft Defender não está instalado", zh: "未安装 Microsoft Defender", es: "Microsoft Defender no está instalado", de: "Microsoft Defender ist nicht installiert", fr: "Microsoft Defender n’est pas installé", tr: "Microsoft Defender yüklü değil", tw: "未安裝 Microsoft Defender", uk: "Microsoft Defender не встановлено").into()),
         _ => match (id.debloat_group(), debloat_exe()) {
-            (Some(g), Some(_)) if !debloat_applied(g) && winrust_common::tweaks::already_set(g) => State::AlreadySet,
+            (Some(g), Some(_)) if !debloat_applied(g) && (winrust_common::tweaks::already_set(g) || applied_without_file(g)) => State::AlreadySet,
             (Some(g), Some(_)) => on(debloat_applied(g)),
             _ => State::Unavailable(t!("нет debloat.exe (переустановите диспетчер задач)", "no debloat.exe (reinstall the task manager)", ja: "debloat.exe がありません (タスク マネージャーを再インストールしてください)", pt: "sem debloat.exe (reinstale o gerenciador de tarefas)", zh: "找不到 debloat.exe（请重新安装任务管理器）", es: "falta debloat.exe (reinstala el administrador de tareas)", de: "debloat.exe fehlt (Task-Manager neu installieren)", fr: "debloat.exe introuvable (réinstallez le Gestionnaire des tâches)", tr: "debloat.exe yok (Görev Yöneticisi'ni yeniden yükle)", tw: "找不到 debloat.exe（請重新安裝工作管理員）", uk: "немає debloat.exe (перевстановіть диспетчер завдань)").into()),
         },
@@ -501,5 +544,15 @@ mod tests {
     #[test]
     fn needs_admin_without_it() {
         assert!(matches!(state(Id::Game, false), State::Unavailable(_)));
+    }
+
+    #[test]
+    fn the_hosts_marker_is_found_between_the_rest_of_the_file() {
+        let block = b"127.0.0.1 localhost\r\n# >>> WinRust DNS block >>>\r\n0.0.0.0 ad.example\r\n# <<< WinRust DNS block <<<\r\n";
+        assert!(has_hosts_marker(block));
+        assert!(has_hosts_marker(b"# >>> WinRust DNS block >>>"));
+        assert!(!has_hosts_marker(b"127.0.0.1 localhost"));
+        assert!(!has_hosts_marker(b"# >>> WinRust DNS block")); // cut off mid-marker: no block
+        assert!(!has_hosts_marker(b""));
     }
 }

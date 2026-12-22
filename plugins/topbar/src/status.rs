@@ -343,6 +343,13 @@ pub(crate) unsafe fn chevron(dc: HDC, cx: i32, cy: i32, s: i32, deg: f32, c: u32
 /// The network icon of the bar and the panels, for the current state.
 pub(crate) unsafe fn net_icon(dc: HDC, cx: i32, cy: i32, s: i32, f_glyph: HFONT) {
     let (on, off) = (pal().text, mix(pal().dim, pal().bg, 0.45));
+    // airplane mode: the tray shows the airplane (the same glyph the quick-settings tile draws), not the
+    // radio state behind it — a turned-off radio read as "no network" was the only icon before (patch 1)
+    if crate::quick::airplane() == Some(true) {
+        SelectObject(dc, f_glyph);
+        text(dc, "\u{E709}", RECT { left: cx - s, top: cy - s, right: cx + s, bottom: cy + s }, on, DT_CENTER);
+        return;
+    }
     match net() {
         Link::Wifi(q) => wifi_glyph(dc, cx, cy, s, arcs_lit(q), on, off, 0),
         Link::NoInternet(q) => wifi_glyph(dc, cx, cy, s, arcs_lit(q), mix(on, pal().bg, 0.3), off, 2),

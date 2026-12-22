@@ -27,8 +27,8 @@ pub(crate) enum Item {
     Hardware, // the dialog for safely removing hardware
     Opacity, // the bar's opacity, stepped through without opening the settings
     Oxid, // the macOS style's own settings program
-    Purge, // removing Windows junk, irreversible
-    CloseBar, // quit the bar, the Windows taskbar comes back
+    // Purge and CloseBar left the catalog (patch 1): the junk remover stays in the installer, and "close the bar"
+    // was a row of its own that only closed the menu. A `-purge` / `-close` line of a saved order is unknown now and is skipped.
 }
 
 /// One line of the saved order: a menu item, or the divider drawn between two rows.
@@ -42,7 +42,7 @@ use Item::*;
 
 /// The catalog in its default order: the Windows 10 items first, then what WinRust adds. The menu's dividers
 /// are entries of the order now ([`default_order`]); what stands on screen comes from [`shown`].
-pub(crate) const CATALOG: [Item; 15] = [Cascade, Stacked, SideBySide, ShowDesktop, TaskMgr, Lock, BarSettings, WinSettings, Personalization, DiskCleaner, Hardware, Opacity, Oxid, Purge, CloseBar];
+pub(crate) const CATALOG: [Item; 13] = [Cascade, Stacked, SideBySide, ShowDesktop, TaskMgr, Lock, BarSettings, WinSettings, Personalization, DiskCleaner, Hardware, Opacity, Oxid];
 
 /// The key of an item in `topbar-barmenu.txt` (never changes: the file outlives versions).
 pub(crate) fn key(i: Item) -> &'static str {
@@ -60,8 +60,6 @@ pub(crate) fn key(i: Item) -> &'static str {
         Hardware => "hardware",
         Opacity => "opacity",
         Oxid => "oxid",
-        Purge => "purge",
-        CloseBar => "close",
     }
 }
 
@@ -70,11 +68,11 @@ fn from_key(s: &str) -> Option<Item> {
 }
 
 /// The menu as it is without a file (or without a line for an item): Windows 10's breaks stand where Windows 10
-/// puts them — before Lock the taskbar, before the bar's own rows, and before the danger rows at the end.
+/// puts them — before Lock the taskbar, before the bar's own rows.
 pub(crate) fn default_order() -> Vec<Entry> {
     let mut v: Vec<Entry> = Vec::new();
     for i in CATALOG {
-        if matches!(i, Lock | BarSettings | Purge | CloseBar) {
+        if matches!(i, Lock | BarSettings) {
             v.push(Entry::Divider);
         }
         v.push(Entry::Item(i));
@@ -283,9 +281,9 @@ mod tests {
     fn default_order_is_the_whole_catalog_with_windows_breaks() {
         let s = shown(&default_order(), |_| true);
         assert_eq!(items(&default_order()), CATALOG.to_vec());
-        // Windows 10's breaks: before Lock the taskbar, before the bar's own rows, before the danger rows
-        assert_eq!(s.iter().filter(|(_, sep)| *sep).count(), 4);
-        for i in [Lock, BarSettings, Purge, CloseBar] {
+        // Windows 10's breaks: before Lock the taskbar, before the bar's own rows
+        assert_eq!(s.iter().filter(|(_, sep)| *sep).count(), 2);
+        for i in [Lock, BarSettings] {
             assert!(s.iter().find(|(x, _)| *x == i).unwrap().1, "{i:?} keeps its break");
         }
         assert!(!s[0].1); // no divider over the first row
@@ -294,20 +292,20 @@ mod tests {
     #[test]
     fn file_order_wins_and_minus_hides() {
         let v = of("bars\ncascade\n-close\nstacked\n");
-        assert_eq!(items(&v), vec![BarSettings, Cascade, Stacked, SideBySide, ShowDesktop, TaskMgr, Lock, WinSettings, Personalization, DiskCleaner, Hardware, Opacity, Oxid, Purge]);
+        assert_eq!(items(&v), vec![BarSettings, Cascade, Stacked, SideBySide, ShowDesktop, TaskMgr, Lock, WinSettings, Personalization, DiskCleaner, Hardware, Opacity, Oxid]);
     }
 
     #[test]
     fn a_hidden_item_stays_hidden_and_unknown_lines_are_skipped() {
         let v = of("-close\n# a comment\n\n-winset\nnope\nlock\n");
         let shown_items = items(&v);
-        assert!(!shown_items.contains(&CloseBar));
+        // `-close` names an item that is no longer in the catalog: an unknown line, skipped like `nope`
         assert!(!shown_items.contains(&WinSettings));
         assert_eq!(shown_items[0], Lock);
-        assert_eq!(shown_items.len(), CATALOG.len() - 2);
+        assert_eq!(shown_items.len(), CATALOG.len() - 1);
         // a later line wins: the same item hidden and then named is shown
-        assert!(of("-close\nclose\n").iter().any(|e| matches!(e, Entry::Item(x) if *x == CloseBar)));
-        assert!(!of("close\n-close\n").iter().any(|e| matches!(e, Entry::Item(x) if *x == CloseBar)));
+        assert!(of("-winset\nwinset\n").iter().any(|e| matches!(e, Entry::Item(x) if *x == WinSettings)));
+        assert!(!of("winset\n-winset\n").iter().any(|e| matches!(e, Entry::Item(x) if *x == WinSettings)));
     }
 
     #[test]
@@ -335,7 +333,7 @@ mod tests {
         assert_eq!(text.lines().last(), Some("-oxid"));
         // an item the file never mentions stands last, shown (a version that adds one puts it on the menu)
         let mut v = of("lock\n");
-        assert_eq!(v.pop(), Some(Entry::Item(CloseBar)));
+        assert_eq!(v.pop(), Some(Entry::Item(Oxid)));
         assert_eq!(v[0], Entry::Item(Lock));
     }
 
@@ -362,14 +360,14 @@ mod tests {
         // the first item moved up wraps to the end, the dividers stay in their gaps
         let mut w = default_order();
         assert!(shifted(&mut w, Cascade, true));
-        assert_eq!(w[0], Entry::Item(CloseBar));
+        assert_eq!(w[0], Entry::Item(Oxid));
         assert_eq!(w[1], Entry::Item(Stacked));
-        assert_eq!(w[17], Entry::Divider);
-        assert_eq!(w[18], Entry::Item(Cascade));
+        assert_eq!(w[5], Entry::Divider);
+        assert_eq!(w[14], Entry::Item(Cascade));
         // the last item moved down wraps to the front
         let mut u = default_order();
-        assert!(shifted(&mut u, CloseBar, false));
-        assert_eq!(u[0], Entry::Item(CloseBar));
+        assert!(shifted(&mut u, Oxid, false));
+        assert_eq!(u[0], Entry::Item(Oxid));
         assert_eq!(u[1], Entry::Item(Stacked));
         // an item that is not shown does not move
         let mut h = of("-lock\n");
@@ -407,6 +405,6 @@ mod tests {
         // a divider after the very last row of a whole order cannot show and gets no line
         let mut whole = default_order();
         whole.push(Entry::Divider);
-        assert_eq!(serialize(&whole).matches("---").count(), 4);
+        assert_eq!(serialize(&whole).matches("---").count(), 2);
     }
 }

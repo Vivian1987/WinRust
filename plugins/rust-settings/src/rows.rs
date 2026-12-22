@@ -94,6 +94,13 @@ pub(super) fn toggle_row(label: &str, key: &'static str, name: &'static str, on_
     Row::Toggle { label: label.into(), key, name, on_when, default }
 }
 
+/// The desktop's This PC icon, the way the file manager keeps it: shown unless its hidden marker stands
+/// (patch 1). The file manager's own View menu writes the same file.
+fn desk_pc_on() -> Option<bool> {
+    let app = std::env::var_os("APPDATA")?;
+    Some(!std::path::Path::new(&app).join(r"WinRust\desktop-pc-hidden.txt").is_file())
+}
+
 pub(super) fn display_rows() -> Vec<Row> {
     let head = |s: &str| Row::Header(s.into());
     let mut rows = vec![head(t!("Дисплеи", "Displays", ja: "ディスプレイ", pt: "Telas", zh: "显示器", es: "Pantallas", de: "Bildschirme", fr: "Écrans", tr: "Ekranlar", tw: "顯示器", ko: "디스플레이", uk: "Дисплеї"))];
@@ -465,6 +472,7 @@ pub(super) fn pages() -> Vec<Page> {
                 toggle_row(t!("Тёмная тема для системы", "Dark theme for the system", ja: "システムのダーク テーマ", pt: "Tema escuro para o sistema", zh: "系统深色主题", es: "Tema oscuro para el sistema", de: "Dunkles Design für das System", fr: "Thème sombre pour le système", tr: "Sistem için koyu tema", tw: "系統深色主題", ko: "시스템에 어두운 테마 사용", uk: "Темна тема для системи"), PERSONALIZE, "SystemUsesLightTheme", 0, 1),
                 toggle_row(t!("Эффекты прозрачности", "Transparency effects", ja: "透明効果", pt: "Efeitos de transparência", zh: "透明效果", es: "Efectos de transparencia", de: "Transparenzeffekte", fr: "Effets de transparence", tr: "Saydamlık efektleri", tw: "透明效果", ko: "투명 효과", uk: "Ефекти прозорості"), PERSONALIZE, "EnableTransparency", 1, 1),
                 toggle_row(t!("Акцентный цвет на заголовках окон", "Accent color on title bars", ja: "タイトル バーにアクセント カラーを表示", pt: "Cor de destaque nas barras de título", zh: "标题栏上的强调色", es: "Color de énfasis en las barras de título", de: "Akzentfarbe auf Titelleisten", fr: "Couleur d’accentuation des barres de titre", tr: "Başlık çubuklarında vurgu rengi", tw: "標題列上的輔色", uk: "Колір акценту на заголовках вікон"), r"Software\Microsoft\Windows\DWM", "ColorPrevalence", 1, 0),
+                Row::Switch(t!("Этот компьютер на рабочем столе", "This PC on the desktop", ja: "デスクトップに PC を表示", pt: "Este Computador na área de trabalho", zh: "桌面上的“此电脑”", es: "Este equipo en el escritorio", de: "Dieser PC auf dem Desktop", fr: "Ce PC sur le bureau", tr: "Masaüstünde Bu Bilgisayar", tw: "桌面上的「本機」", ko: "바탕 화면에 내 PC").into(), desk_pc_on, Op::DeskPc),
                 Row::Item(t!("Шрифт интерфейса…", "UI font…", ja: "UI フォント…", pt: "Fonte da interface…", zh: "界面字体…", es: "Fuente de la interfaz…", de: "UI-Schriftart …", fr: "Police de l’interface…", tr: "Arayüz yazı tipi…", tw: "介面字型…", ko: "UI 글꼴…", uk: "Шрифт інтерфейсу…").into(), winrust_common::style::ui_face().to_string(), Cmd::UiFont),
                 Row::Item(t!("Сбросить шрифт интерфейса", "Reset UI font", ja: "UI フォントをリセット", pt: "Redefinir fonte da interface", zh: "重置界面字体", es: "Restablecer fuente de la interfaz", de: "UI-Schriftart zurücksetzen", fr: "Réinitialiser la police de l’interface", tr: "Arayüz yazı tipini sıfırla", tw: "重設介面字型", ko: "UI 글꼴 재설정", uk: "Скинути шрифт інтерфейсу").into(), t!("По умолчанию", "Default", tw: "預設", uk: "За замовчуванням").into(), Cmd::ResetUiFont),
                     head(t!("Язык", "Language", ja: "言語", pt: "Idioma", zh: "语言", es: "Idioma", de: "Sprache", fr: "Langue", tr: "Dil", tw: "語言", ko: "언어", uk: "Мова")),

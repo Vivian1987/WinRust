@@ -99,13 +99,13 @@ impl Fx {
         }
         self.tiles[i] = self.step(self.tiles[i], over as u8 as f32, 16.0);
         let held = self.pressed == Some(i);
-        if held {
-            self.press = self.step(self.press, 1.0, 30.0);
-        }
-        (self.tiles[i], if held { self.press } else { 0.0 })
+        // the press tweens back out as well (patch 1): it used to snap to 0 the frame the button came
+        // up, an instant jump tacked onto the end of the smooth hover
+        self.press = self.step(self.press, held as u8 as f32, 30.0);
+        (self.tiles[i], self.press)
     }
     pub(super) fn release(&mut self) {
-        (self.pressed, self.press) = (None, 0.0);
+        self.pressed = None; // the press value itself tweens away in tile()
     }
     pub(super) fn row_hover(&mut self, i: Option<usize>) -> f32 {
         if self.row.0 != i {
@@ -193,7 +193,10 @@ pub(super) fn home_max_scroll(n: usize, cw: i32, ch: i32, dpi: i32) -> i32 {
 
 pub(super) fn tile_at(n: usize, cw: i32, dpi: i32, scroll: i32, x: i32, y: i32) -> Option<usize> {
     let y = y + scroll * dpi / 96;
-    tiles(n, cw, dpi).iter().position(|r| x >= r.left && x < r.right && y >= r.top && y < r.bottom)
+    // the drawn tile lifts and grows a little once lit (patch 1): the hit area follows it, so the hover
+    // does not flicker on and off at the tile's edge (the drawn bottom rises 3 px under the pointer)
+    let grow = 7 * dpi / 96;
+    tiles(n, cw, dpi).iter().position(|r| x >= r.left - grow && x < r.right + grow && y >= r.top - grow && y < r.bottom + grow)
 }
 
 /// The back button of a page (device px).

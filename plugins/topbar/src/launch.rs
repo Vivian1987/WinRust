@@ -3,18 +3,6 @@
 
 use super::*;
 
-/// The junk remover (purge, installed on request): lists what it would delete and asks for YES in its own elevated console.
-pub(crate) fn purge_installed() -> bool {
-    std::env::var_os("ProgramFiles").is_some_and(|pf| PathBuf::from(pf).join(r"purge\purge.exe").is_file())
-}
-
-pub(super) unsafe fn open_purge() {
-    if let Some(pf) = std::env::var_os("ProgramFiles") {
-        let exe = PathBuf::from(pf).join(r"purge\purge.exe");
-        ShellExecuteW(null_mut(), wide("runas").as_ptr(), wide(&exe.to_string_lossy()).as_ptr(), wide("--ask").as_ptr(), null(), SW_SHOWNORMAL);
-    }
-}
-
 pub(super) unsafe fn open_cleaner() {
     let Some(pf) = std::env::var_os("ProgramFiles") else { return };
     let exe = PathBuf::from(pf).join(r"rtaskmgr\rs-du.exe");

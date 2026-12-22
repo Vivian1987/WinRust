@@ -164,6 +164,7 @@ enum Op {
     EdgePua,
     Cfa,
     MemoryIntegrity,
+    DeskPc, // the file manager's This PC icon on the desktop (patch 1)
 }
 
 /// The languages the drop-down offers, in the order it shows them.
@@ -836,10 +837,11 @@ mod tests {
 
     #[test]
     fn slider_maps_position_to_whole_percent() {
-        assert_eq!(slider_value(100, 100, 300), 0.0);
-        assert_eq!(slider_value(200, 100, 300), 0.5);
-        assert_eq!(slider_value(900, 100, 300), 1.0); // dragged past the end
-        assert_eq!(slider_value(-5, 100, 300), 0.0);
+        // dpi 96: the knob's centre travels a radius inside the track (patch 1), so the run is 111..289
+        assert_eq!(slider_value(100, 100, 300, 96), 0.0);
+        assert_eq!(slider_value(200, 100, 300, 96), 0.5);
+        assert_eq!(slider_value(900, 100, 300, 96), 1.0); // dragged past the end
+        assert_eq!(slider_value(-5, 100, 300, 96), 0.0);
     }
 
     #[test]

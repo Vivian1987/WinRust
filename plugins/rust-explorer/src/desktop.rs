@@ -109,6 +109,11 @@ pub(super) fn bin_hidden_marker() -> PathBuf { icons_marker().with_file_name("de
 
 pub(super) fn bin_hidden() -> bool { bin_hidden_marker().exists() }
 
+/// "Hide This PC on the desktop" marker file (patch 1): absent by default, so This PC shows like on Windows.
+pub(super) fn pc_hidden_marker() -> PathBuf { icons_marker().with_file_name("desktop-pc-hidden.txt") }
+
+pub(super) fn pc_hidden() -> bool { pc_hidden_marker().exists() }
+
 /// The desktop sizes, smallest first: the "Desktop size" menu and Ctrl+wheel step through them.
 pub(super) const DESKTOP_SIZES: [u32; 4] = [75, 85, 100, 125];
 
@@ -253,6 +258,8 @@ pub(super) unsafe fn bg_menu(h: HWND, at: Option<POINT>) {
         menu::item(sort, 30, "\u{E74A}", t!("По возрастанию", "Ascending", ja: "昇順", pt: "Crescente", zh: "升序", es: "Ascendente", de: "Aufsteigend", fr: "Croissant", tr: "Artan", tw: "遞增", uk: "За зростанням"), asc);
         menu::item(sort, 31, "\u{E74B}", t!("По убыванию", "Descending", ja: "降順", pt: "Decrescente", zh: "降序", es: "Descendente", de: "Absteigend", fr: "Décroissant", tr: "Azalan", tw: "遞減", uk: "За спаданням"), !asc);
         menu::sep(sort);
+        menu::item(sort, 24, "\u{E8CB}", t!("Задать сортировкой по умолчанию", "Set as default sort", ja: "既定の並べ替えにする", pt: "Definir como classificação padrão", zh: "设为默认排序方式", es: "Establecer como orden predeterminado", de: "Als Standardsortierung festlegen", fr: "Définir comme tri par défaut", tr: "Varsayılan sıralama yap", tw: "設為預設排序方式", ko: "기본 정렬로 설정"), false);
+        menu::sep(sort);
         menu::item(sort, 14, "\u{E8B7}", t!("Папки сверху", "Folders first", ja: "フォルダーを先頭に表示", pt: "Pastas primeiro", zh: "文件夹优先", es: "Carpetas primero", de: "Ordner zuerst", fr: "Dossiers en premier", tr: "Önce klasörler", tw: "資料夾優先", uk: "Теки зверху"), !mixed_marker().exists());
         if !this_pc(&cur_dir()) {
             let views = CreatePopupMenu();
@@ -263,9 +270,12 @@ pub(super) unsafe fn bg_menu(h: HWND, at: Option<POINT>) {
         menu::item(m, 15, "\u{E91B}", t!("Предпросмотр при наведении", "Preview on hover", ja: "ポイントしてプレビュー", pt: "Pré-visualizar ao passar o mouse", zh: "悬停预览", es: "Vista previa al pasar el ratón", de: "Vorschau beim Zeigen", fr: "Aperçu au survol", tr: "Üzerine gelince önizle", tw: "游標懸停預覽", uk: "Попередній перегляд при наведенні"), !preview::off_marker().exists());
         // the same switch as Ctrl+H, here because nobody finds the shortcut (#264)
         menu::item(m, 16, "\u{E7B3}", t!("Скрытые элементы", "Hidden items", ja: "隠しファイル", pt: "Itens ocultos", zh: "隐藏的项目", es: "Elementos ocultos", de: "Ausgeblendete Elemente", fr: "Éléments masqués", tr: "Gizli öğeler", tw: "隱藏的項目", uk: "Приховані елементи"), SHOW_HIDDEN.load(Relaxed));
+        // patch 1: the left pane and its "Map network drive" row can go away entirely, like Explorer's navigation pane
+        menu::item(m, 49, "\u{E7009}", t!("Панель переходов", "Navigation pane", ja: "ナビゲーション ウィンドウ", pt: "Painel de navegação", zh: "导航窗格", es: "Panel de navegación", de: "Navigationsbereich", fr: "Volet de navigation", tr: "Gezinti bölmesi", tw: "瀏覽窗格", ko: "탐색 창"), !ui::nav_hidden());
+        menu::item(m, 12, "\u{E710}", t!("Строка «Подключить сетевой диск»", "'Map network drive' row", ja: "「ネットワーク ドライブの割り当て」行", pt: "Linha 'Mapear unidade de rede'", zh: "“映射网络驱动器”行", es: "Fila «Conectar a unidad de red»", de: "Zeile „Netzlaufwerk verbinden“", fr: "Ligne « Connecter un lecteur réseau »", tr: "'Sürücü eşleştir' satırı", tw: "「連線網路磁碟機」列", ko: "'네트워크 드라이브 연결' 행"), !ui::mapdrive_hidden());
         menu::item(m, 13, "\u{E81C}", t!("Группировать по дате", "Group by date", ja: "日付でグループ化", pt: "Agrupar por data", zh: "按日期分组", es: "Agrupar por fecha", de: "Nach Datum gruppieren", fr: "Grouper par date", tr: "Tarihe göre grupla", tw: "依日期分組", uk: "Групувати за датою"), group_on(&cur_dir()));
         menu::item(m, 32, "\u{E737}", t!("Все папки в одном окне", "All folders in one window", ja: "すべてのフォルダーを 1 つのウィンドウで", pt: "Todas as pastas em uma janela", zh: "所有文件夹使用同一窗口", es: "Todas las carpetas en una ventana", de: "Alle Ordner in einem Fenster", fr: "Tous les dossiers dans une seule fenêtre", tr: "Tüm klasörler tek pencerede", tw: "所有資料夾使用同一視窗", uk: "Усі теки в одному вікні"), single_marker().exists());
-        menu::item(m, 47, "\u{E9D9}", t!("Автовычисление размеров папок", "Auto-calculate folder sizes", ja: "フォルダーサイズを自動計算", pt: "Calcular tamanho das pastas automaticamente", zh: "自动计算文件夹大小", es: "Calcular tamaño de carpetas automáticamente", de: "Ordnergrößen automatisch berechnen", fr: "Calculer automatiquement la taille des dossiers", tr: "Klasör boyutlarını otomatik hesapla", tw: "自動計算資料夾大小", ko: "폴더 크기 자동 계산", cs: "Automaticky počítat velikost složek", uk: "Автоматично обчислювати розміри тек"), auto_sizes_marker().exists());
+        menu::item(m, 47, "\u{E9D9}", t!("Автовычисление размеров папок", "Auto-calculate folder sizes", ja: "フォルダーサイズを自動計算", pt: "Calcular tamanho das pastas automaticamente", zh: "自动计算文件夹大小", es: "Calcular tamaño de carpetas automáticamente", de: "Ordnergrößen automatisch berechnen", fr: "Calculer automatiquement la taille des dossiers", tr: "Klasör boyutlarını otomatik hesapla", tw: "自動計算資料夾大小", ko: "폴더 크기 자동 계산", uk: "Автоматично обчислювати розміри тек", cs: "Automaticky počítat velikost složek"), auto_sizes_marker().exists());
         menu::sep(m);
         if can_calc_folder_sizes(&cur_dir()) && ST.with_borrow(|st| st.rows.iter().chain(st.hidden.iter().flatten()).any(|r| r.dir && !r.hdr)) {
             menu::item(m, 46, "\u{E9D9}", calc_all_sizes_label(), false);
@@ -290,6 +300,7 @@ pub(super) unsafe fn bg_menu(h: HWND, at: Option<POINT>) {
         let lbl = if icons_hidden() { t!("Показать значки рабочего стола", "Show desktop icons", ja: "デスクトップ アイコンを表示", pt: "Mostrar ícones da área de trabalho", zh: "显示桌面图标", es: "Mostrar íconos del escritorio", de: "Desktopsymbole anzeigen", fr: "Afficher les icônes du bureau", tr: "Masaüstü simgelerini göster", tw: "顯示桌面圖示", uk: "Показувати значки робочого стола") } else { t!("Скрыть значки рабочего стола", "Hide desktop icons", ja: "デスクトップ アイコンを非表示", pt: "Ocultar ícones da área de trabalho", zh: "隐藏桌面图标", es: "Ocultar íconos del escritorio", de: "Desktopsymbole ausblenden", fr: "Masquer les icônes du bureau", tr: "Masaüstü simgelerini gizle", tw: "隱藏桌面圖示", uk: "Приховати значки робочого стола") };
         menu::item(view, 7, "\u{E7B3}", lbl, false);
         menu::item(view, 45, "\u{E74D}", t!("Показать корзину", "Show Recycle Bin", ja: "ごみ箱を表示", pt: "Mostrar Lixeira", zh: "显示回收站", es: "Mostrar Papelera de reciclaje", de: "Papierkorb anzeigen", fr: "Afficher la Corbeille", tr: "Geri Dönüşüm Kutusu'nu göster", tw: "顯示資源回收筒", ko: "휴지통 표시", uk: "Показати Кошик"), !bin_hidden());
+        menu::item(view, 37, "\u{E7F4}", t!("Показать «Этот компьютер»", "Show This PC", ja: "PC を表示", pt: "Mostrar Este Computador", zh: "显示“此电脑”", es: "Mostrar Este equipo", de: "Diesen PC anzeigen", fr: "Afficher Ce PC", tr: "Bu Bilgisayar'ı göster", tw: "顯示「本機」", ko: "내 PC 표시"), !pc_hidden());
         menu::item(view, 44, "\u{E790}", t!("Стиль WinRust для меню значков", "Use WinRust theme for icon menus",
             ja: "アイコンのメニューに WinRust テーマを使う", pt: "Usar o tema WinRust nos menus dos ícones",
             zh: "图标右键菜单使用 WinRust 主题", tw: "圖示選單使用 WinRust 佈景主題", uk: "Стиль WinRust для меню значків"), desktop_menu_theme().exists());
@@ -320,6 +331,7 @@ pub(super) unsafe fn bg_menu(h: HWND, at: Option<POINT>) {
             return;
         }
         45 => flip_marker(&bin_hidden_marker()), // the reload below adds or removes the Recycle Bin row (#1073)
+        37 => flip_marker(&pc_hidden_marker()), // the reload below adds or removes the This PC row (patch 1)
         50..=54 => return viewmode::pick(h, id as usize),
         44 => return flip_marker(&desktop_menu_theme()),
         16 => { SHOW_HIDDEN.fetch_xor(true, Relaxed); } // the reload below lists them
@@ -327,8 +339,23 @@ pub(super) unsafe fn bg_menu(h: HWND, at: Option<POINT>) {
         33 | 34 => return open_admin(h, &dir, id == 34),
         35 => return winrust_common::settings::open("ms-settings:display"),
         36 => return winrust_common::settings::open("ms-settings:personalization"),
-        20..=23 => SORT_COL.store(id as usize - 20, Relaxed), // the reload below sorts again
-        30 | 31 => SORT_ASC.store(id == 30, Relaxed),
+        20..=23 => { // the reload below sorts again; the folder remembers its own sort (patch 1)
+            SORT_COL.store(id as usize - 20, Relaxed);
+            save_folder_sort(&dir, id as usize - 20, SORT_ASC.load(Relaxed));
+        }
+        30 | 31 => {
+            SORT_ASC.store(id == 30, Relaxed);
+            save_folder_sort(&dir, SORT_COL.load(Relaxed), id == 30);
+        }
+        24 => { // this sort becomes the default of every folder without its own; the remembers give way (patch 1)
+            let f = places::sort_file();
+            if let Some(d) = f.parent() { let _ = fs::create_dir_all(d); }
+            let _ = fs::write(f, format!("{} {}", SORT_COL.load(Relaxed), SORT_ASC.load(Relaxed) as u8));
+            clear_folder_sorts();
+            return;
+        }
+        49 => return ui::set_nav_hidden(!ui::nav_hidden()),
+        12 => ui::set_mapdrive_hidden(!ui::mapdrive_hidden()), // nav_refresh inside; the reload below is harmless
         13 => set_group(&dir, !group_on(&dir)),
         14 => flip_marker(&mixed_marker()),
         15 => flip_marker(&preview::off_marker()),

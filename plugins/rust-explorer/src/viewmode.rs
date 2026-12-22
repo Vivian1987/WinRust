@@ -48,9 +48,8 @@ pub(super) fn pick(h: HWND, id: usize) {
     }
 }
 
-/// The toolbar's View button: its menu under it.
+/// The toolbar's View button: its menu under it. This PC has the menu too now (patch 1): its grid and details.
 pub(super) fn drop_down(h: HWND) {
-    if showing_drives() { return; } // This PC has the one view
     let id = unsafe {
         let m = CreatePopupMenu();
         append(m);

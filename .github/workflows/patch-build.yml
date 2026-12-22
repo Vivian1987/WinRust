@@ -1,0 +1,73 @@
+# Patch builds: every push to a patch-* branch builds everything, runs the checks, and ships the
+# installer exe as a release of the same name (the tag moves with the branch head). This workflow
+# belongs to the patch work: upstream `build.yml` keeps covering main and pull requests.
+name: patch build
+on:
+  push:
+    branches: ["patch-*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            plugins/rust-search
+      - name: Check Traditional Chinese labels and placeholders
+        run: python -X utf8 scripts/check-zh-tw.py
+      - name: Clippy and tests
+        run: powershell -ExecutionPolicy Bypass -File scripts\check.ps1
+      - name: Build all (plugins, payload, installer)
+        run: powershell -ExecutionPolicy Bypass -File scripts\build-all.ps1
+      - name: Test localized WinTools shortcuts
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-wintools-links.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./scripts/test-wintools-links.ps1
+      - name: Ship the installer as a release of the branch
+        shell: pwsh
+        run: |
+          $branch = "${{ github.ref_name }}"
+          $tag = $branch -replace '[^A-Za-z0-9._-]', '-'
+          $exe = "target\release\plugin-launcher.exe"
+          if (-not (Test-Path $exe)) { Write-Error "installer missing after the build"; exit 1 }
+          $body = @{
+            tag_name = $tag
+            target_commitish = "${{ github.sha }}"
+            name = "$branch ($(Get-Date -Format 'yyyy-MM-dd HH:mm') UTC)"
+            body = "WinRust patch build of branch ``$branch`` at commit $('${{ github.sha }}'.Substring(0,8)). `plugin-launcher.exe` installs everything; run it and pick what to install. Rebuilt automatically on every push to the branch."
+            prerelease = $true
+            draft = $false
+          } | ConvertTo-Json
+          $headers = @{ Authorization = "Bearer $env:GITHUB_TOKEN"; Accept = "application/vnd.github+json"; "X-GitHub-Api-Version" = "2022-11-28" }
+          $api = "${{ github.api_url }}/repos/${{ github.repository }}"
+          # a 404 from Invoke-RestMethod is a terminating error in pwsh, so "no release yet" has to be
+          # caught, not silenced (patch build fix)
+          function get-release { try { Invoke-RestMethod -Uri "$api/releases/tags/$tag" -Headers $headers -ErrorAction Stop } catch { $null } }
+          $rel = get-release
+          if (-not $rel) {
+            $rel = Invoke-RestMethod -Method Post -Uri "$api/releases" -Headers $headers -Body $body -ContentType 'application/json'
+          } else {
+            # the release of this tag is reused, so the download link stays: only its assets and target move
+            foreach ($a in $rel.assets) {
+              if ($a.name -eq 'plugin-launcher.exe') { try { Invoke-RestMethod -Method Delete -Uri "$api/releases/assets/$($a.id)" -Headers $headers -ErrorAction Stop } catch {} }
+            }
+            Invoke-RestMethod -Method Patch -Uri "$api/releases/$($rel.id)" -Headers $headers -Body $body -ContentType 'application/json' | Out-Null
+            $rel = get-release
+          }
+          $upload = "$($rel.upload_url.Split('{')[0])?name=plugin-launcher.exe"
+          Invoke-RestMethod -Method Post -Uri $upload -Headers @{ Authorization = "Bearer $env:GITHUB_TOKEN"; Accept = "application/vnd.github+json"; "Content-Type" = "application/octet-stream" } -InFile $exe | Out-Null
+          Write-Output "Release: $($rel.html_url)"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WinRust-patch
+          path: target/release/plugin-launcher.exe

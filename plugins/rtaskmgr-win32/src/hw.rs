@@ -28,6 +28,10 @@ pub struct Dimm {
 pub struct MemHw {
     pub dimms: Vec<Dimm>,
     pub slots: u32,
+    /// How many type 17 structures the firmware table carries — one per physical memory position,
+    /// empty or not. Some boards overstate the type 16 device count (an array reserved for soldered
+    /// memory and the like), and that inflated sum was shown instead of the real slot count (patch 1).
+    pub device_entries: u32,
 }
 
 impl MemHw {
@@ -95,6 +99,7 @@ pub fn parse_smbios(data: &[u8]) -> MemHw {
         match ty {
             16 => hw.slots += u16_at(0x0D) as u32,
             17 => {
+                hw.device_entries += 1; // one structure per memory position, populated or not
                 let raw = u16_at(0x0C);
                 let size_mb = match raw {
                     0 | 0xFFFF => 0, // слот пуст / неизвестно
@@ -381,6 +386,7 @@ mod tests {
     fn smbios_parser_reads_modules_slots_and_strings() {
         let hw = parse_smbios(&table());
         assert_eq!(hw.slots, 2);
+        assert_eq!(hw.device_entries, 2, "каждый тип 17 — позиция памяти, даже пустая");
         assert_eq!(hw.dimms.len(), 1, "пустой слот не считается модулем");
         let d = &hw.dimms[0];
         assert_eq!((d.size_mb, d.form, d.kind, d.speed, d.cfg_speed), (16384, "SODIMM", "DDR5", 5600, 5600));
@@ -402,6 +408,7 @@ mod tests {
         let m = memory_hw();
         assert!(m.installed_mb() >= 1024, "память из SMBIOS: {m:?}");
         assert!(m.slots >= m.dimms.len() as u32);
+        assert!(m.device_entries >= m.dimms.len() as u32);
         let d = disk_info();
         assert!(d.capacity > 10_000_000_000 && d.formatted > 10_000_000_000, "{d:?}");
         assert!(!d.model.is_empty(), "{d:?}");

@@ -616,7 +616,8 @@ pub unsafe fn list_draw(lp: LPARAM) -> LRESULT {
     let list = cd.nmcd.hdr.hwndFrom;
     let (drives, thumbs, grouped_icons) = ST.with(|c| c.try_borrow().map_or((false, true, false), |s| (this_pc(&s.dir) && !searching(), s.thumbs, s.grouped_icons && s.glist == list)));
     if grouped_icons { return grouped_icons_draw(lp); } // the system list's date headings, repainted like the details ones
-    if thumbs && !drives {
+    if thumbs {
+        // the list paints the pictures and labels; the drag box sits above them. This PC's grid too (patch 1).
         // the list paints the pictures and labels; the drag box sits above them
         return match cd.nmcd.dwDrawStage {
             CDDS_PREPAINT => CDRF_NOTIFYPOSTPAINT as isize,
@@ -705,7 +706,9 @@ pub unsafe fn list_draw(lp: LPARAM) -> LRESULT {
             let sel = SendMessageW(list, LVM_GETITEMSTATE, i, (LVIS_SELECTED | LVIS_DROPHILITED) as isize) as u32 & (LVIS_SELECTED | LVIS_DROPHILITED) != 0; // or a drag is over it
             let hot = ROWHOT.get() == i as isize;
             let focus = GetFocus() == list;
-            let pill = rc(sc(CARD_X), r.top + sc(CARD_TOP), right - sc(CARD_X), r.bottom - sc(CARD_BOTTOM));
+            // the highlight spans the whole file bar, not a card inside it (patch 1): it no longer ends short of the
+            // row's own line on the left, the right or the bottom
+            let pill = rc(0, r.top, cr.right, r.bottom);
             let bg = match (sel, focus) {
                 (true, true) => mix(listbg(), pal().accent, if hot { 0.26 } else { 0.20 }),
                 (true, false) => mix(listbg(), pal().text, 0.10),
@@ -714,9 +717,9 @@ pub unsafe fn list_draw(lp: LPARAM) -> LRESULT {
             };
             if clip == clipcue::COPY {
                 // a copied file waiting to be pasted: a thin accent outline round the row
-                fill(dc, pill, mix(listbg(), pal().accent, 0.55), sc(10));
-                fill(dc, rc(pill.left + 1, pill.top + 1, pill.right - 1, pill.bottom - 1), bg, sc(10) - 2);
-            } else if bg != listbg() { fill(dc, pill, bg, sc(10)); }
+                fill(dc, pill, mix(listbg(), pal().accent, 0.55), 0);
+                fill(dc, rc(pill.left + 1, pill.top + 1, pill.right - 1, pill.bottom - 1), bg, 0);
+            } else if bg != listbg() { fill(dc, pill, bg, 0); }
             if sel { fill(dc, rc(pill.left, pill.top + sc(8), pill.left + sc(3), pill.bottom - sc(8)), if focus { pal().accent } else { pal().dim }, sc(3)); }
             // columns from the header widths (left of the row = minus the horizontal scroll)
             let cw: Vec<i32> = (0..4).map(|k| SendMessageW(list, LVM_GETCOLUMNWIDTH, k, 0) as i32).collect();
@@ -1226,19 +1229,20 @@ fn norm_rect(a: POINT, b: POINT) -> RECT {
     rc(a.x.min(b.x), a.y.min(b.y), a.x.max(b.x), a.y.max(b.y))
 }
 
-/// True when the list paints its own detail row cards (details views, This PC; not thumbnails or grouped icons).
+/// True when the list paints its own detail row cards (details views; not thumbnails or grouped icons).
+/// This PC paints its rows by hand in details too (patch 1), and shows the plain grid in its icon view.
 unsafe fn custom_rows(h: HWND) -> bool {
-    ST.with(|c| c.try_borrow().ok().is_some_and(|s| s.main_list == h && (!s.thumbs || (this_pc(&s.dir) && !searching()))))
+    ST.with(|c| c.try_borrow().ok().is_some_and(|s| s.main_list == h && !s.thumbs))
 }
 
-/// True when the list is the plain thumbnail grid (not details, This PC or the grouped icon list).
+/// True when the list is the plain thumbnail grid (not details or the grouped icon list).
 unsafe fn grid_view(h: HWND) -> bool {
-    ST.with(|c| c.try_borrow().ok().is_some_and(|s| (searching() || !this_pc(&s.dir)) && !s.grouped_icons && s.thumbs && s.main_list == h))
+    ST.with(|c| c.try_borrow().ok().is_some_and(|s| !s.grouped_icons && s.thumbs && s.main_list == h))
 }
 
-/// The visible card of a detail row; the space around it is a margin.
+/// The visible card of a detail row: the whole file bar now (patch 1), matching the drawn highlight.
 fn card_rect(item: RECT, cr: RECT) -> RECT {
-    rc(sc(CARD_X), item.top + sc(CARD_TOP), columns_right(cr.right) - sc(CARD_X), item.bottom - sc(CARD_BOTTOM))
+    rc(0, item.top, cr.right, item.bottom)
 }
 
 /// The visible card of a thumbnail grid item; the space around it is a margin.
@@ -2089,7 +2093,7 @@ pub unsafe fn paint_status(h: HWND) {
     // The window paints the left margin. The list and its header paint the right one, before the scrollbar.
     let (top, bottom) = (sc(CHROME_H), cr.bottom - sc(STATUS_H));
     let nav = NAVWND.get() as HWND;
-    let mut nw = if cr.right > sc(760) { sc(clamp_nav_w(nav_w_vis().round() as i32, cr.right, SCALE.get())) } else { 0 };
+    let mut nw = if !nav_hidden() && cr.right > sc(760) { sc(clamp_nav_w(nav_w_vis().round() as i32, cr.right, SCALE.get())) } else { 0 };
     if !nav.is_null() {
         let mut nr: RECT = std::mem::zeroed();
         if GetWindowRect(nav, &mut nr) != 0 {
@@ -2538,7 +2542,7 @@ fn clamp_nav_w(dip: i32, cw: i32, scale: f32) -> i32 {
 }
 
 #[derive(PartialEq)]
-struct NavItem { title: String, path: PathBuf, glyph: &'static str, cap: Option<(u64, u64)> } // empty path = section heading; cap = (free, total) bytes of a drive
+struct NavItem { title: String, path: PathBuf, glyph: &'static str, cap: Option<(u64, u64)>, grp: u8 } // empty path = section heading; cap = (free, total) bytes of a drive; grp = the fold group (1 Quick access, 2 This PC)
 
 const NAV_DRIVE: i32 = 52; // a drive row also shows how full it is
 
@@ -2564,6 +2568,8 @@ thread_local! {
     static NAV_LAST_DW: Cell<i32> = const { Cell::new(-1) };
     static NAV_DRAG: Cell<Option<(i32, i32)>> = const { Cell::new(None) }; // (screen x at drag start, nav width px at drag start)
     static NAV_GRIP_HOT: Cell<bool> = const { Cell::new(false) };
+    static NAV_QA_FOLD: Cell<bool> = const { Cell::new(false) }; // the Quick access group folded (patch 1)
+    static NAV_PC_FOLD: Cell<bool> = const { Cell::new(false) }; // the This PC group folded (patch 1)
 }
 
 #[link(name = "winmm")]
@@ -2648,7 +2654,7 @@ fn pin_rows() -> Vec<NavItem> {
                 None => (path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned(),
                     if path.to_string_lossy().starts_with(r"\\") { "\u{E8CE}" } else { "\u{E718}" }),
             };
-            NavItem { title, path, glyph, cap: None }
+            NavItem { title, path, glyph, cap: None, grp: 1 } // pins belong to the Quick access group
         }).collect()
     })
 }
@@ -2873,28 +2879,32 @@ pub fn drive_text(root: &str, column: i32) -> String {
 pub fn nav_init(h: HWND) {
     NAVWND.set(h as isize);
     NAVPINHOT.set(false);
+    NAV_QA_FOLD.set(nav_fold_marker(true).exists());
+    NAV_PC_FOLD.set(nav_fold_marker(false).exists());
     let home = PathBuf::from(env::var_os("USERPROFILE").unwrap_or_default());
-    let head = |lbl: &str| NavItem { title: lbl.into(), path: PathBuf::new(), glyph: "", cap: None };
-    let mut v = vec![head(t!("Быстрый доступ", "Quick access", ja: "クイック アクセス", pt: "Acesso rápido", zh: "快速访问", es: "Acceso rápido", de: "Schnellzugriff", fr: "Accès rapide", tr: "Hızlı erişim", tw: "快速存取", ko: "빠른 액세스", uk: "Швидкий доступ")), NavItem { title: t!("Главная", "Home", ja: "ホーム", pt: "Início", zh: "主页", es: "Inicio", de: "Start", fr: "Accueil", tr: "Ana sayfa", tw: "首頁", ko: "홈", uk: "Головна").into(), path: home.clone(), glyph: "\u{E80F}", cap: None }];
+    let head = |lbl: &str| NavItem { title: lbl.into(), path: PathBuf::new(), glyph: "", cap: None, grp: 1 };
+    let mut v = vec![head(t!("Быстрый доступ", "Quick access", ja: "クイック アクセス", pt: "Acesso rápido", zh: "快速访问", es: "Acceso rápido", de: "Schnellzugriff", fr: "Accès rapide", tr: "Hızlı erişim", tw: "快速存取", ko: "빠른 액세스", uk: "Швидкий доступ")), NavItem { title: t!("Главная", "Home", ja: "ホーム", pt: "Início", zh: "主页", es: "Inicio", de: "Start", fr: "Accueil", tr: "Ana sayfa", tw: "首頁", ko: "홈", uk: "Головна").into(), path: home.clone(), glyph: "\u{E80F}", cap: None, grp: 1 }];
     let rows = pin_rows();
     let pin_count = rows.len();
     v.extend(rows);
     if let Some(p) = onedrive().filter(|_| !onedrive_hidden()) {
-        v.push(NavItem { title: "OneDrive".into(), path: p, glyph: ONEDRIVE_GLYPH, cap: None });
+        v.push(NavItem { title: "OneDrive".into(), path: p, glyph: ONEDRIVE_GLYPH, cap: None, grp: 1 });
     }
-    v.push(NavItem { title: t!("Корзина", "Recycle Bin", ja: "ごみ箱", pt: "Lixeira", zh: "回收站", es: "Papelera de reciclaje", de: "Papierkorb", fr: "Corbeille", tr: "Geri Dönüşüm Kutusu", tw: "資源回收筒", ko: "휴지통", uk: "Кошик").into(), path: PathBuf::from(crate::BIN), glyph: "\u{E74D}", cap: None });
-    v.push(NavItem { title: pc_label().into(), path: THIS_PC.into(), glyph: "\u{E7F4}", cap: None });
+    v.push(NavItem { title: t!("Корзина", "Recycle Bin", ja: "ごみ箱", pt: "Lixeira", zh: "回收站", es: "Papelera de reciclaje", de: "Papierkorb", fr: "Corbeille", tr: "Geri Dönüşüm Kutusu", tw: "資源回收筒", ko: "휴지통", uk: "Кошик").into(), path: PathBuf::from(crate::BIN), glyph: "\u{E74D}", cap: None, grp: 1 });
+    v.push(NavItem { title: pc_label().into(), path: THIS_PC.into(), glyph: "\u{E7F4}", cap: None, grp: 2 });
     let drives = drive_inventory();
     v.extend(drives.iter().map(|d| NavItem {
-        title: d.title.clone(), path: PathBuf::from(&d.root), glyph: if d.icon == SIID_DRIVENET { "\u{E8CE}" } else { "\u{EDA2}" }, cap: d.cap,
+        title: d.title.clone(), path: PathBuf::from(&d.root), glyph: if d.icon == SIID_DRIVENET { "\u{E8CE}" } else { "\u{EDA2}" }, cap: d.cap, grp: 2,
     }));
     DRIVES.set(drives);
-    v.push(NavItem { title: t!("Подключить сетевой диск…", "Map network drive…", ja: "ネットワーク ドライブの割り当て…", pt: "Mapear unidade de rede…", zh: "映射网络驱动器…", es: "Conectar a unidad de red…", fr: "Connecter un lecteur réseau…", ko: "네트워크 드라이브 연결…", tw: "連線網路磁碟機…", uk: "Підключити мережевий диск…").into(), path: PathBuf::from(MAPDRIVE), glyph: "\u{E710}", cap: None });
+    if !mapdrive_hidden() {
+        v.push(NavItem { title: t!("Подключить сетевой диск…", "Map network drive…", ja: "ネットワーク ドライブの割り当て…", pt: "Mapear unidade de rede…", zh: "映射网络驱动器…", es: "Conectar a unidad de red…", fr: "Connecter un lecteur réseau…", ko: "네트워크 드라이브 연결…", tw: "連線網路磁碟機…", uk: "Підключити мережевий диск…").into(), path: PathBuf::from(MAPDRIVE), glyph: "\u{E710}", cap: None, grp: 2 });
+    }
     for d in wsl_distros() {
-        v.push(NavItem { path: PathBuf::from(format!(r"\\wsl.localhost\{d}\")), title: d, glyph: "\u{E756}", cap: None });
+        v.push(NavItem { path: PathBuf::from(format!(r"\\wsl.localhost\{d}\")), title: d, glyph: "\u{E756}", cap: None, grp: 2 });
     }
     if !crate::sh::portable_devices().is_empty() {
-        v.push(NavItem { title: crate::sh::PORTABLE.into(), path: PathBuf::from(crate::sh::PORTABLE), glyph: "\u{E8EA}", cap: None }); // cell phone glyph
+        v.push(NavItem { title: crate::sh::PORTABLE.into(), path: PathBuf::from(crate::sh::PORTABLE), glyph: "\u{E8EA}", cap: None, grp: 2 }); // cell phone glyph
     }
     NAV.with_borrow_mut(|n| *n = v);
     PIN_COUNT.set(pin_count);
@@ -2928,7 +2938,7 @@ unsafe fn layout_nav_and_list(cw: i32, ch: i32) {
         rest = (1..4).map(|k| SendMessageW(main_list, LVM_GETCOLUMNWIDTH, k, 0) as i32).sum();
         old_client_w = lr.right;
     }
-    let mut nw = if cw > sc(760) { sc(clamp_nav_w(nav_w_vis().round() as i32, cw, SCALE.get())) } else { 0 };
+    let mut nw = if !nav_hidden() && cw > sc(760) { sc(clamp_nav_w(nav_w_vis().round() as i32, cw, SCALE.get())) } else { 0 };
     if nw > 0 && !main_list.is_null() {
         let max_nw = (cw - rest - nc_w - sc(80) - sc(LIST_MARGIN)).max(sc(NAV_MIN_W));
         nw = nw.min(max_nw);
@@ -3008,18 +3018,88 @@ fn nav_clamp(cur: i32, by: i32, content: i32, view: i32) -> i32 {
 unsafe fn nav_scroll(hwnd: HWND, by: i32) {
     let mut cr: RECT = std::mem::zeroed();
     GetClientRect(hwnd, &mut cr);
-    let content = NAV.with_borrow(|n| n.iter().map(nav_h).sum::<i32>()) + sc(16);
+    let content = NAV.with_borrow(|n| nav_content_h(n)) + sc(16);
     let s = nav_clamp(NAVSCROLL.get(), by, content, cr.bottom);
     if NAVSCROLL.replace(s) != s { InvalidateRect(hwnd, ptr::null(), 0); }
 }
 
-/// Item under y (None over headings or empty space).
+/// A row the pane does not show now: a member of a folded group, but never the group's own heading row.
+fn nav_folded(it: &NavItem) -> bool {
+    match it.grp {
+        1 => NAV_QA_FOLD.get() && !it.path.as_os_str().is_empty(),
+        2 => NAV_PC_FOLD.get() && !(it.path.as_os_str().is_empty() || it.path.as_os_str() == THIS_PC),
+        _ => false,
+    }
+}
+
+/// Height of what the pane shows now: folded rows take no room (patch 1).
+fn nav_content_h(n: &[NavItem]) -> i32 { n.iter().filter(|it| !nav_folded(it)).map(nav_h).sum() }
+
+/// Where a fold switch of the pane is remembered: %APPDATA%\rust-explorer\nav-qa-folded.txt / nav-pc-folded.txt.
+fn nav_fold_marker(qa: bool) -> PathBuf { places::nav_file().with_file_name(if qa { "nav-qa-folded" } else { "nav-pc-folded" }) }
+
+/// Folds or unfolds the Quick access (true) or This PC group, and remembers it across restarts.
+fn nav_toggle_fold(qa: bool) {
+    let fold = if qa { !NAV_QA_FOLD.get() } else { !NAV_PC_FOLD.get() };
+    (if qa { &NAV_QA_FOLD } else { &NAV_PC_FOLD }).set(fold);
+    let m = nav_fold_marker(qa);
+    if fold {
+        if let Some(d) = m.parent() { let _ = fs::create_dir_all(d); }
+        let _ = fs::write(&m, "");
+    } else {
+        let _ = fs::remove_file(&m);
+    }
+    NAVSCROLL.set(0); // the list shrank or grew: back to the top rather than out of bounds
+    nav_dirty();
+}
+
+/// The left pane can go away entirely (the folder menu's "Navigation pane"): %APPDATA%\rust-explorer\nav-hidden.txt.
+fn nav_hidden_marker() -> PathBuf { places::nav_file().with_file_name("nav-hidden") }
+
+pub fn nav_hidden() -> bool { nav_hidden_marker().exists() }
+
+/// Shows or hides the left pane, remembers it, and lays the window's children out again.
+pub(super) unsafe fn set_nav_hidden(hide: bool) {
+    let m = nav_hidden_marker();
+    if hide {
+        if let Some(d) = m.parent() { let _ = fs::create_dir_all(d); }
+        let _ = fs::write(&m, "");
+    } else {
+        let _ = fs::remove_file(&m);
+    }
+    NAV_W_CUR.set(-1); // the saved width returns when the pane does
+    let parent = GetParent(NAVWND.get() as HWND);
+    if !parent.is_null() {
+        let mut cr: RECT = std::mem::zeroed();
+        GetClientRect(parent, &mut cr);
+        layout_children(cr.right, cr.bottom);
+    }
+}
+
+/// The "Map network drive…" row of the pane: %APPDATA%\rust-explorer\mapdrive-hidden.txt.
+fn mapdrive_hidden_marker() -> PathBuf { places::nav_file().with_file_name("mapdrive-hidden") }
+
+pub fn mapdrive_hidden() -> bool { mapdrive_hidden_marker().exists() }
+
+/// Hides or brings back the pane's "Map network drive…" row (patch 1).
+pub(super) fn set_mapdrive_hidden(hide: bool) {
+    let m = mapdrive_hidden_marker();
+    if hide {
+        if let Some(d) = m.parent() { let _ = fs::create_dir_all(d); }
+        let _ = fs::write(&m, "");
+    } else {
+        let _ = fs::remove_file(&m);
+    }
+    nav_refresh();
+}
+
+/// Item under y (None over empty space; the headings are hits now: they fold their group).
 fn nav_hit(y: i32) -> Option<usize> {
     let mut top = sc(8) - NAVSCROLL.get();
     NAV.with_borrow(|n| {
         for (i, it) in n.iter().enumerate() {
             let hgt = nav_h(it);
-            if y >= top && y < top + hgt { return (!it.path.as_os_str().is_empty()).then_some(i); }
+            if !nav_folded(it) && y >= top && y < top + hgt { return Some(i); }
             top += hgt;
         }
         None
@@ -3054,11 +3134,17 @@ unsafe fn paint_nav(hwnd: HWND) {
         let here = n.iter().enumerate().filter(|(_, it)| !it.path.as_os_str().is_empty() && cur.starts_with(&it.path.to_string_lossy().to_lowercase())).max_by_key(|(_, it)| it.path.as_os_str().len()).map(|(i, _)| i);
         let mut y = sc(8) - NAVSCROLL.get();
         for (i, it) in n.iter().enumerate() {
+            if nav_folded(it) { continue; } // a folded group keeps only its heading row (patch 1)
             if it.path.as_os_str().is_empty() {
                 let drop = pin_hot && i == 0; // the Quick access heading is the drop target for pinning
-                if drop { fill(dc, rc(sc(8), y, cr.right - sc(8), y + sc(NAV_HEAD)), pal().hover, sc(8)); }
+                let hov = NAVHOT.get() == i as i32; // the heading folds its group now: it answers the pointer
+                if drop || hov { fill(dc, rc(sc(8), y, cr.right - sc(8), y + sc(NAV_HEAD)), pal().hover, sc(8)); }
                 SelectObject(dc, f_head);
                 text(dc, &it.title.to_uppercase(), rc(sc(18), y + sc(6), cr.right - sc(8), y + sc(NAV_HEAD)), if drop { pal().accent } else { pal().dim }, DT_LEFT);
+                // the group's chevron on the right: down = unfolded, right = folded
+                let chev = if NAV_QA_FOLD.get() { "\u{E76C}" } else { "\u{E70D}" };
+                SelectObject(dc, f_glyph);
+                text(dc, chev, rc(cr.right - sc(30), y + sc(4), cr.right - sc(10), y + sc(NAV_HEAD)), pal().dim, DT_CENTER);
                 y += sc(NAV_HEAD);
                 continue;
             }
@@ -3082,6 +3168,12 @@ unsafe fn paint_nav(hwnd: HWND) {
             }
             SelectObject(dc, f_txt);
             text(dc, &it.title, rc(r.left + sc(48), line.top, r.right - sc(8), line.bottom), mix(pal().dim, pal().text, ta.max(th)), DT_LEFT);
+            if it.grp == 2 && it.path.as_os_str() == THIS_PC {
+                // the This PC row heads its group (patch 1): its chevron folds the drives away
+                let chev = if NAV_PC_FOLD.get() { "\u{E76C}" } else { "\u{E70D}" };
+                SelectObject(dc, f_glyph);
+                text(dc, chev, rc(cr.right - sc(30), line.top, cr.right - sc(10), line.bottom), pal().dim, DT_CENTER);
+            }
             if let Some((free, total)) = it.cap {
                 // usage bar like Windows' "This PC": accent, red once the drive is more than 90 % full
                 let used = 1.0 - free as f32 / total as f32;
@@ -3236,6 +3328,17 @@ pub unsafe extern "system" fn nav_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                 SetCursor(LoadCursorW(ptr::null_mut(), IDC_SIZEWE));
                 InvalidateRect(h, ptr::null(), 0);
             } else if let Some(i) = nav_hit(y) {
+                let (heading, pc_head) = NAV.with_borrow(|n| n.get(i).map_or((false, false), |it| (it.path.as_os_str().is_empty(), it.path.as_os_str() == THIS_PC)));
+                if heading {
+                    nav_toggle_fold(true); // the Quick access heading folds its group (patch 1)
+                    return 0;
+                }
+                let mut cr: RECT = std::mem::zeroed();
+                GetClientRect(h, &mut cr);
+                if pc_head && x >= cr.right - sc(28) {
+                    nav_toggle_fold(false); // the chevron on the This PC row folds its drives (patch 1)
+                    return 0;
+                }
                 PRESS.set((5000 + i as i32, now()));
                 InvalidateRect(h, ptr::null(), 0);
                 if is_pin(i) && PIN_COUNT.get() > 1 {

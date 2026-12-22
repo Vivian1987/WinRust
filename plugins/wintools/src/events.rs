@@ -145,7 +145,9 @@ pub fn field<'a>(xml: &'a str, tag: &str, attr: Option<&str>) -> Option<&'a str>
     }
 }
 
-/// "2026-12-14T10:11:12.5Z" (UTC) -> local "2026-12-14 13:11:12".
+/// "2026-12-14T10:11:12.5Z" (UTC) -> local "2026-12-14 13:11:12" or "2026-12-14 1:11:12 PM":
+/// the date stays ISO, the time comes from the user's own short-time format (GetTimeFormatW with the
+/// user default locale), so a 12-hour locale shows AM/PM exactly like the clock in the bar does.
 fn local_time(s: &str) -> String {
     let n: Vec<u16> = s.split(['-', 'T', ':', '.', 'Z']).filter_map(|p| p.parse().ok()).take(6).collect();
     let [y, mo, d, h, mi, sec] = n[..] else { return s.to_string() };
@@ -156,7 +158,9 @@ fn local_time(s: &str) -> String {
             return s.to_string();
         }
     }
-    format!("{}-{:02}-{:02} {:02}:{:02}:{:02}", l.wYear, l.wMonth, l.wDay, l.wHour, l.wMinute, l.wSecond)
+    // the date stays ISO, the time comes from the user's own short-time format (winrust-common::times),
+    // so a 12-hour locale shows AM/PM exactly like the clock in the bar does
+    format!("{}-{:02}-{:02} {}", l.wYear, l.wMonth, l.wDay, winrust_common::times::time_text(&l, true))
 }
 
 fn level(n: &str) -> &'static str {

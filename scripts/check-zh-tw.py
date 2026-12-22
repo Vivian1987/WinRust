@@ -21,11 +21,8 @@ def check():
     bar_hint = next(line for line in section.splitlines() if 'Desktop hotkeys' in line).split('=>')[1]
     if 'Win+Ctrl+1/2/3' not in bar_hint:
         yield 'The virtual desktop shortcut does not match the default Win+Ctrl+number.'
-    menus = (ROOT / 'plugins/topbar/src/fly/menus.rs').read_text(encoding='utf-8')
-    if not any(m[2] == '"Remove Windows junk (irreversible)"' and
-               all(term in dict(ARM.findall(m[3])).get('tw', '') for term in ('應用程式', '無法復原'))
-               for m in CALL.finditer(menus)):
-        yield 'The purge command must warn about irreversible app removal.'
+    # patch 1 removed the bar menu's "Remove Windows junk (irreversible)" row (the remover stays in the
+    # installer), so the rule that guarded its Traditional Chinese warning no longer has a subject here.
     for key in ('Text file', 'Media file'):
         if f'"{key}"' not in keys:
             yield f'Missing file association label: {key}'

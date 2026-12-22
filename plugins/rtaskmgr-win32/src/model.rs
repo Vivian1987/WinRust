@@ -30,7 +30,7 @@ pub static NAV: std::sync::LazyLock<[(Page, char, &'static str); 11]> = std::syn
     (Page::Rules, '\u{E7BA}', t!("Правила", "Rules", ja: "ルール", pt: "Regras", zh: "规则", es: "Reglas", de: "Regeln", fr: "Règles", tr: "Kurallar", tw: "規則", uk: "Правила")),
     (Page::Settings, '\u{E713}', t!("Параметры", "Settings", ja: "設定", pt: "Configurações", zh: "设置", es: "Configuración", de: "Einstellungen", fr: "Paramètres", tr: "Ayarlar", tw: "設定", uk: "Параметри")),
     // последней: настройки хранят номер открытой страницы, вставка в середину сдвинула бы его
-    (Page::Boost, '\u{E945}', t!("Ускорение", "Speed", ja: "速度", pt: "Velocidade", zh: "速度", es: "Velocidad", de: "Beschleunigung", fr: "Vitesse", tr: "Hız", tw: "速度", uk: "Прискорення")),
+    (Page::Boost, '\u{E945}', t!("Твикеры", "Tinkers", ja: "チューニング", pt: "Ajustes", zh: "调整", es: "Ajustes", de: "Feintuning", fr: "Réglages", tr: "Ayarlar", tw: "調整", uk: "Твікеры")),
 ]);
 
 pub fn page_title(p: Page) -> &'static str {
@@ -411,12 +411,18 @@ pub fn build_rows(d: &Data, c: &BuildCtx) -> Vec<Row> {
             .hist
             .iter()
             .filter(|h| q.is_empty() || h.iter().any(|c| c.to_lowercase().contains(&q)))
-            .map(|h| Row {
-                key: h[0].clone(),
-                cells: h.clone(),
-                sortv: vec![f64::NAN, h[1].parse().unwrap_or(0.0), h[2].parse().unwrap_or(0.0), h[3].parse().unwrap_or(0.0), h[4].parse().unwrap_or(0.0), f64::NAN],
-                heat: vec![None; 6],
-                ..Default::default()
+            .map(|h| {
+                // the stored stamp keeps its 24-hour shape (it is the file format, sortable); the row
+                // shows it in the user's own time format: 1:11 PM on a 12-hour machine (patch 1)
+                let mut cells = h.clone();
+                cells[0] = winrust_common::times::stamp_display(&h[0]);
+                Row {
+                    key: h[0].clone(),
+                    cells,
+                    sortv: vec![f64::NAN, h[1].parse().unwrap_or(0.0), h[2].parse().unwrap_or(0.0), h[3].parse().unwrap_or(0.0), h[4].parse().unwrap_or(0.0), f64::NAN],
+                    heat: vec![None; 6],
+                    ..Default::default()
+                }
             })
             .collect(),
         Page::Rules => d

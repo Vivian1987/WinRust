@@ -73,9 +73,6 @@ pub(super) unsafe fn show_taskbar(state: usize) {
 
 // explorer re-shows its taskbar on hover / restart; hide it again
 pub(super) unsafe fn hide_taskbar_if_shown() {
-    if CLOSING.load(Relaxed) {
-        return;
-    }
     if ours_to_hide().into_iter().any(|t| IsWindowVisible(t) != 0) {
         hide_taskbar();
     }

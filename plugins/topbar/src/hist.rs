@@ -1,10 +1,12 @@
 //! Win+V without Explorer (#171): the bar listens to the clipboard and keeps the last texts and images copied;
 //! Win+V opens a Windows 11-style clipboard panel with multi-line text cards, image previews, pin/unpin,
-//! individual remove, and clear all (preserving pinned entries). In memory only: nothing is written to disk,
-//! and copies a password manager marks as private are not kept.
+//! individual remove, and clear all (preserving pinned entries). The pinned text entries survive the bar
+//! (`%APPDATA%\topbar-clipboard-pins.txt`, read back at startup, saved on every pin change); unpinned history
+//! and images stay in memory only, and copies a password manager marks as private are not kept.
 use std::{
     cell::{Cell, RefCell},
     mem::{size_of, zeroed},
+    path::PathBuf,
     ptr::{null, null_mut},
     sync::{Mutex, atomic::{AtomicBool, AtomicIsize, Ordering}},
 };
@@ -87,9 +89,10 @@ thread_local! {
     static CLASS_READY: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Starts listening (WM_CLIPBOARDUPDATE comes to `bar`).
+/// Starts listening (WM_CLIPBOARDUPDATE comes to `bar`) and brings the pins of the last session back.
 pub unsafe fn init(bar: HWND) {
     AddClipboardFormatListener(bar);
+    load_pins();
 }
 
 pub unsafe fn invalidate() {
@@ -237,6 +240,94 @@ pub fn clear(v: &mut Vec<Entry>) {
     v.retain(|e| e.pinned);
 }
 
+/// Where the pinned text entries live between runs of the bar.
+fn pins_file() -> PathBuf {
+    PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("topbar-clipboard-pins.txt")
+}
+
+/// One pinned text as a file line: backslash, newline and carriage return escaped, so an entry with
+/// line breaks still occupies exactly one line of the file.
+fn escape_entry(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// The inverse of [`escape_entry`]; an unknown escape stands as it was written.
+fn unescape_entry(l: &str) -> String {
+    let mut out = String::with_capacity(l.len());
+    let mut it = l.chars();
+    while let Some(c) = it.next() {
+        if c == '\\' {
+            match it.next() {
+                Some('n') => out.push('\n'),
+                Some('r') => out.push('\r'),
+                Some('\\') => out.push('\\'),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The file's text: the pinned text entries, newest first, one per line. Images and unpinned entries
+/// are not saved: images are big and the unpinned history belongs to the session, like Windows 11's
+/// history belongs to its store while the pinned ones outlive it.
+fn serialize_pins(v: &[Entry]) -> String {
+    let mut s = String::new();
+    for e in v {
+        if e.pinned {
+            if let Content::Text(t) = &e.content {
+                s.push_str(&escape_entry(t));
+                s.push('\n');
+            }
+        }
+    }
+    s
+}
+
+/// The pinned text entries of a saved file, newest first. Blank lines and lines that could not have
+/// come from the history (empty, or longer than the copy cap) are left out.
+fn parse_pins(text: &str) -> Vec<Entry> {
+    text.lines().filter(|l| !l.is_empty()).filter_map(|l| {
+        let t = unescape_entry(l);
+        (!t.trim().is_empty() && t.chars().count() <= MAX_TEXT_UNITS).then_some(Entry { content: Content::Text(t), pinned: true })
+    }).collect()
+}
+
+/// Saves the pinned text entries of the current history. Called after every change of the pin set.
+fn persist() {
+    HIST.with_borrow(|v| {
+        let _ = std::fs::write(pins_file(), serialize_pins(v));
+    });
+}
+
+/// The pins of the last session come back when the bar starts; a copy already in the history wins.
+fn load_pins() {
+    let Ok(text) = std::fs::read_to_string(pins_file()) else { return };
+    let pins = parse_pins(&text);
+    HIST.with_borrow_mut(|v| {
+        for e in pins {
+            if !v.iter().any(|x| x.content == e.content) {
+                v.push(e);
+            }
+        }
+    });
+}
+
 fn format(name: &str) -> u32 {
     let w: Vec<u16> = name.encode_utf16().chain([0]).collect();
     unsafe { RegisterClipboardFormatW(w.as_ptr()) }
@@ -290,6 +381,48 @@ pub unsafe fn read_done() {
     if let Some(hw) = PANEL.with_borrow(|p| p.as_ref().map(|s| s.hwnd)) {
         resize_and_repaint(hw);
     }
+}
+
+/// Windows' own clipboard history joins the panel the first time it opens (patch 1): the shell's recent
+/// texts merge in, and a copy already here keeps its place and pin (`push` dedupes). Images stay ours:
+/// the shell keeps them as streams we would have to decode a second time. Runs off the bar's thread, and
+/// the results arrive the way a copy does (`READ`). A no-op when the shell's history is switched off.
+fn import_system_history(bar: usize) {
+    use windows::ApplicationModel::DataTransfer::Clipboard;
+    let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
+    let Ok(op) = Clipboard::GetHistoryItemsAsync() else { return };
+    // the shell answers fast: wait by polling the results themselves (no async-status types needed)
+    let mut res = None;
+    for _ in 0..10 {
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        if let Ok(r) = op.GetResults() { res = Some(r); break; }
+    }
+    let Some(res) = res else { return };
+    let items = res.Items();
+    let Ok(items) = items else { return };
+    let mut fresh: Vec<(i64, Content)> = vec![];
+    for i in 0..items.Size().unwrap_or(0) {
+        let Ok(item) = items.GetAt(i) else { break };
+        let (Ok(view), Ok(when)) = (item.Content(), item.Timestamp()) else { continue };
+        let Ok(true) = view.Contains(&windows::core::HSTRING::from("Text")) else { continue };
+        let Ok(top) = view.GetTextAsync() else { continue };
+        let mut got = None;
+        for _ in 0..10 {
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            if let Ok(t) = top.GetResults() { got = Some(t); break; }
+        }
+        let Some(text) = got else { continue };
+        let s = text.to_string_lossy().to_string();
+        if s.trim().is_empty() {
+            continue;
+        }
+        fresh.push((when.UniversalTime, Content::Text(s)));
+    }
+    fresh.sort_by_key(|(t, _)| *t);
+    for (_, c) in fresh.into_iter().rev() {
+        READ_OUT.lock().unwrap_or_else(|e| e.into_inner()).push(c);
+    }
+    unsafe { PostMessageW(bar as HWND, READ, 0, 0) };
 }
 
 /// The new text or image, unless the copying app asked clipboard history not to keep it.
@@ -708,6 +841,9 @@ pub unsafe fn show(bar: HWND, _cx: i32) {
     ShowWindow(hw, SW_SHOWNOACTIVATE); // never take the foreground: Start (or any input window) stays active
     SetTimer(hw, CLOSE_TIMER, 120, None); // a no-activate panel gets no WA_INACTIVE: watch outside clicks instead
     InvalidateRect(hw, null(), 0);
+    // the shell's own history joins once per open: a slow query never holds the panel back (patch 1)
+    let bar_id = bar as usize;
+    let _ = std::thread::Builder::new().name("clipboard-history".into()).spawn(move || import_system_history(bar_id));
 }
 
 unsafe fn draw_card_border(dc: HDC, r: RECT, fill_c: u32, border_c: u32, border_px: i32, rad: i32) {
@@ -965,6 +1101,7 @@ unsafe fn on_key(hw: HWND, vk: u16) {
         VK_DELETE if len > 0 => {
             if let Some(s) = PANEL.with_borrow(|p| p.as_ref().map(|st| st.sel)) {
                 HIST.with_borrow_mut(|v| remove(v, s));
+                persist();
                 resize_and_repaint(hw);
             }
         }
@@ -1057,10 +1194,12 @@ unsafe extern "system" fn proc(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                 }
                 Some(Hit::Remove(i)) => {
                     HIST.with_borrow_mut(|v| remove(v, i));
+                    persist();
                     resize_and_repaint(hw);
                 }
                 Some(Hit::Pin(i)) => {
                     HIST.with_borrow_mut(|v| toggle_pin(v, i));
+                    persist();
                     resize_and_repaint(hw);
                 }
                 Some(Hit::Card(i)) => paste_index(i),
@@ -1071,6 +1210,7 @@ unsafe extern "system" fn proc(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
         WM_RBUTTONUP => {
             if let Some(Hit::Card(i) | Hit::Pin(i) | Hit::Remove(i)) = current_hit(x, y) {
                 HIST.with_borrow_mut(|v| toggle_pin(v, i));
+                persist();
                 resize_and_repaint(hw);
             }
             0
@@ -1078,6 +1218,7 @@ unsafe extern "system" fn proc(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
         WM_MBUTTONUP => {
             if let Some(Hit::Card(i) | Hit::Pin(i) | Hit::Remove(i)) = current_hit(x, y) {
                 HIST.with_borrow_mut(|v| remove(v, i));
+                persist();
                 resize_and_repaint(hw);
             }
             0
@@ -1248,5 +1389,38 @@ mod tests {
         assert!(empty_hint(Shortcut::new(MOD_ALT | MOD_SHIFT, b'A' as u32)).contains("Alt+Shift+A"));
         let off = empty_hint(NONE);
         assert!(!off.contains("Win+Shift+S") && !off.contains("none"), "{off}");
+    }
+
+    #[test]
+    fn a_pinned_text_survives_the_pins_file_round_trip() {
+        let e = |t: &str| Entry { content: Content::Text(t.into()), pinned: true };
+        let v = vec![e("one"), e("two\nlines with \\ backslash\rand \"quotes\" — ünïcode"), e("tab\there")];
+        let text = serialize_pins(&v);
+        assert_eq!(text.lines().count(), 3); // line breaks are escaped: every entry is one line
+        let back = parse_pins(&text);
+        assert_eq!(back.len(), 3);
+        for (a, b) in v.iter().zip(&back) {
+            assert_eq!(a.content, b.content);
+            assert!(b.pinned);
+        }
+    }
+
+    #[test]
+    fn only_pinned_texts_reach_the_pins_file() {
+        let v = vec![
+            Entry { content: Content::Text("pinned".into()), pinned: true },
+            Entry { content: Content::Text("unpinned".into()), pinned: false },
+            Entry { content: Content::Image { dib: vec![0; 40], w: 1, h: 1 }, pinned: true },
+        ];
+        assert_eq!(serialize_pins(&v), "pinned\n");
+    }
+
+    #[test]
+    fn parse_pins_leaves_out_blank_and_empty_lines() {
+        assert!(parse_pins("\n \n\n").is_empty()); // a line of a space unescapes to an empty-trim text
+        let back = parse_pins("kept");
+        assert_eq!(back.len(), 1);
+        assert_eq!(back[0].content, Content::Text("kept".into()));
+        assert!(back[0].pinned);
     }
 }

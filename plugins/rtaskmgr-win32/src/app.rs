@@ -1083,7 +1083,7 @@ impl App {
             self.data.borrow_mut().want_gpu_temp = ui.page == Page::Performance && matches!(ui.perf_sel, PerfKind::Gpu(_));
         }
         let mut notes = self.data.borrow_mut().refresh();
-        notes.extend(crate::boost::take_done()); // фоновые действия страницы «Ускорение»
+        notes.extend(crate::boost::take_done()); // фоновые действия страницы «Твикеры»
         if !notes.is_empty() {
             let msg = notes.join("; ");
             self.toast(&msg);

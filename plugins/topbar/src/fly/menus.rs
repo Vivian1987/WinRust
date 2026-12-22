@@ -162,8 +162,6 @@ pub(crate) fn bar_menu_label(i: crate::barmenu::Item, op: u8) -> String {
         B::Hardware => t!("Безопасное извлечение устройств", "Safely remove hardware", ja: "ハードウェアの安全な取り外し", pt: "Remover hardware com segurança", zh: "安全删除硬件", es: "Quitar hardware de forma segura", de: "Hardware sicher entfernen", fr: "Retirer le périphérique en toute sécurité", tr: "Donanımı güvenle kaldır", tw: "安全地移除硬體", uk: "Безпечне виймання пристроїв").to_string(),
         B::Opacity => tf!("Прозрачность панели: {} % (сменить)", "Bar opacity: {} % (next)", ja: "バーの不透明度: {} % (次へ)", pt: "Opacidade da barra: {} % (próxima)", zh: "任务栏不透明度：{} %（切换）", tw: "工作列不透明度：{} %（切換）", uk: "Прозорість панелі: {} % (змінити)", op),
         B::Oxid => t!("Настройки Oxid", "Oxid settings", ja: "Oxid の設定", pt: "Configurações do Oxid", zh: "Oxid 设置", tw: "Oxid 設定", uk: "Налаштування Oxid").to_string(),
-        B::Purge => t!("Удалить мусор Windows (необратимо)", "Remove Windows junk (irreversible)", ja: "Windows の不要なものを削除 (元に戻せません)", pt: "Remover lixo do Windows (irreversível)", zh: "删除 Windows 垃圾文件（不可恢复）", es: "Quitar la basura de Windows (irreversible)", de: "Windows-Ballast entfernen (nicht umkehrbar)", fr: "Supprimer les éléments superflus de Windows (irréversible)", tr: "Windows kalıntılarını sil (geri alınamaz)", tw: "移除 Windows 內建應用程式（無法復原）", uk: "Видалити непотріб Windows (незворотно)").to_string(),
-        B::CloseBar => t!("Закрыть панель", "Close the bar", ja: "バーを閉じる", pt: "Fechar a barra", zh: "关闭任务栏", es: "Cerrar la barra", de: "Leiste schließen", fr: "Fermer la barre", tr: "Çubuğu kapat", tw: "關閉工作列", uk: "Закрити панель").to_string(),
     }
 }
 
@@ -174,7 +172,6 @@ pub(crate) fn available(i: crate::barmenu::Item) -> bool {
     match i {
         // Oxid's own settings (a program next to the bar), an item of the same menu on the macOS style
         B::Oxid => std::env::current_exe().ok().map(|p| p.with_file_name("oxid-settings.exe")).is_some_and(|p| p.exists()) && crate::mac(),
-        B::Purge => crate::purge_installed(),
         B::Opacity => !crate::mac(),
         _ => true,
     }
@@ -227,9 +224,6 @@ pub fn context_menu(x: i32) {
                 it = it.hint(bar_menu_hint(i));
             }
         }
-        if matches!(i, B::CloseBar) {
-            it = it.danger();
-        }
         items.push(it);
         ids.push(Some(i));
     }
@@ -261,8 +255,6 @@ pub fn context_menu(x: i32) {
                     let _ = winrust_common::launch::executable_args(exe, &[]); // as the session user when the bar runs elevated
                 }
             }
-            Some(B::Purge) => crate::open_purge(),
-            Some(B::CloseBar) => crate::close_bar(), // quits the bar, brings the Windows taskbar back
         }
     });
 }

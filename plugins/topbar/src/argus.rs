@@ -60,7 +60,7 @@ pub(super) unsafe fn keep_control(recipient: HWND) -> bool {
 /// width, and let the stand-in track the layout. Everything is cheap window queries; Argus does the rest.
 pub(crate) unsafe fn poll(hwnd: HWND) {
     // a side bar takes no strip (like the widgets): give one back if the bar was horizontal before
-    if vert() || HOST.get().is_null() || CLOSING.load(Relaxed) {
+    if vert() || HOST.get().is_null() {
         if ARGUS.get() != 0 {
             release(hwnd);
         }

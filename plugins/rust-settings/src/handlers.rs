@@ -9,7 +9,7 @@ pub(super) unsafe fn on_mousemove(hwnd: HWND, lp: LPARAM) -> LRESULT {
             let (mut rc, dpi) = (std::mem::zeroed::<RECT>(), APP.with_borrow(|a| a.dpi));
             GetClientRect(hwnd, &mut rc);
             let (l, r) = track(rc.right, dpi);
-            audio::set_volume(src, slider_value((lp & 0xFFFF) as i16 as i32, l, r));
+            audio::set_volume(src, slider_value((lp & 0xFFFF) as i16 as i32, l, r, dpi));
             InvalidateRect(hwnd, null(), 0);
         }
         if APP.with_borrow(|a| a.arr.is_some()) {
@@ -260,9 +260,24 @@ pub(super) unsafe fn on_keydown(hwnd: HWND, wp: WPARAM) -> LRESULT {
                 }
             }
             VK_RETURN if APP.with_borrow(|a| a.pending > 0) => finish_confirm(hwnd, true),
-            k @ (VK_UP | VK_DOWN) => {
-                let to = APP.with_borrow(|a| if k == VK_UP { a.page.saturating_sub(1) } else { (a.page + 1).min(a.pages.len() - 1) });
-                goto(hwnd, to);
+            k @ (VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT)
+                if !APP.with_borrow(|a| a.home) && APP.with_borrow(|a| a.pending == 0 && a.prompt.is_none() && a.pick.is_none()) =>
+            {
+                if matches!(k, VK_UP | VK_DOWN) {
+                    // the arrows roll the page's rows (patch 1: up and down switched pages before)
+                    let mut rc: RECT = std::mem::zeroed();
+                    GetClientRect(hwnd, &mut rc);
+                    let step = 2 * ROW_H * APP.with_borrow(|a| a.dpi.max(96)) / 96;
+                    clamp_scroll(hwnd, if k == VK_UP { -step } else { step });
+                } else {
+                    // the tabs: left and right walk the pages, with or without Tab held
+                    // (patch 1: the page order was walked with up and down)
+                    let to = APP.with_borrow(|a| {
+                        let d = if k == VK_LEFT { -1 } else { 1 };
+                        (a.page as i32 + d).clamp(0, a.pages.len() as i32 - 1) as usize
+                    });
+                    goto(hwnd, to);
+                }
                 InvalidateRect(hwnd, null(), 0);
             }
             // a page without a working wheel: Page Up / Page Down scroll it (the rows, the Security cards, the tiles)

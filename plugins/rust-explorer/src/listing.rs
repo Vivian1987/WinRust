@@ -17,8 +17,10 @@ pub(super) fn sort_by<T, K: Ord>(v: &mut [T], asc: bool, key: impl Fn(&T) -> K) 
     if asc { v.sort_by_cached_key(key) } else { v.sort_by_cached_key(|x| std::cmp::Reverse(key(x))) }
 }
 
-/// Folders first (unless "Folders first" is off in the folder's menu, #162); inside each group by the column (0 name, 1 size, 2 modified), ties by name.
-/// With `grouped` the rows are then ordered by date bucket, so each date heading is followed by its files.
+/// Folders first on the name sort (patch 1: by date, type or size folders and files interleave, the way Explorer
+/// orders them); inside each group by the column (0 name, 1 modified, 2 type, 3 size), ties by name. The "Folders
+/// first" switch takes the rule off the name sort as well. With `grouped` the rows are then ordered by date bucket,
+/// so each date heading is followed by its files.
 pub(super) fn sort_rows(rows: &mut [Row], col: usize, asc: bool, grouped: bool) {
     fn key(r: &Row) -> &str { r.name.rsplit('\\').next().unwrap_or("") }
     let mixed = !desk() && mixed_marker().exists();
@@ -30,7 +32,7 @@ pub(super) fn sort_rows(rows: &mut [Row], col: usize, asc: bool, grouped: bool) 
         3 => sort_by(rows, asc, |r| if r.size == SIZE_UNKNOWN { 0 } else { r.size }),
         _ => {}
     }
-    if !mixed { rows.sort_by_key(|r| !r.dir); }
+    if !mixed && col == 0 { rows.sort_by_key(|r| !r.dir); }
 
     // grouped by date: the groups are contiguous (the stable sort keeps the order above inside each one)
     if grouped {
@@ -77,6 +79,41 @@ pub(super) fn downloads_dir() -> Option<PathBuf> {
 }
 
 fn same_path(a: &str, b: &str) -> bool { a.trim_end_matches(['\\', '/']).eq_ignore_ascii_case(b.trim_end_matches(['\\', '/'])) }
+
+/// Each folder's own remembered sort, the way Explorer keeps a folder's view: %APPDATA%\rust-explorer\folder-sorts.txt,
+/// one `path<TAB>column ascending` line per folder (the newest last). A folder without a line opens with the global
+/// default (`sort.txt`); "Set as default sort" in the folder menu clears the remembers.
+fn folder_sorts_file() -> PathBuf { PathBuf::from(env::var_os("APPDATA").unwrap_or_default()).join("rust-explorer").join("folder-sorts.txt") }
+
+/// The sort `dir` was left in, if this session of Explorer ever sorted it.
+pub(super) fn saved_folder_sort(dir: &Path) -> Option<(usize, bool)> {
+    let text = fs::read_to_string(folder_sorts_file()).ok()?;
+    let want = dir.to_string_lossy();
+    text.lines().rev().find_map(|l| {
+        let (p, rest) = l.split_once('\t')?;
+        if !same_path(p, &want) { return None; }
+        let (c, a) = rest.trim().split_once(' ')?;
+        Some((c.parse::<usize>().ok()?, a == "1"))
+    })
+}
+
+/// Remembers `dir`'s sort after a column click or a menu pick in it. Special views (the desktop, This PC,
+/// a search) keep the one sort, so they are not remembered per folder.
+pub(super) fn save_folder_sort(dir: &Path, col: usize, asc: bool) {
+    if desk() || this_pc(dir) || ui::searching() { return; }
+    let mut lines: Vec<String> = fs::read_to_string(folder_sorts_file()).ok().map(|t| t.lines().map(str::to_owned).collect()).unwrap_or_default();
+    let want = dir.to_string_lossy().to_string();
+    lines.retain(|l| l.split('\t').next().is_none_or(|p| !same_path(p, &want)));
+    lines.push(format!("{want}\t{col} {}", asc as u8));
+    while lines.len() > 400 { lines.remove(0); } // the oldest folders give way to the new ones
+    let f = folder_sorts_file();
+    if let Some(d) = f.parent() { let _ = fs::create_dir_all(d); }
+    let _ = fs::write(f, lines.join("\n") + "\n");
+}
+
+/// "Set as default sort": the current sort becomes what folders without their own remember use,
+/// and the per-folder remembers give way to it.
+pub(super) fn clear_folder_sorts() { let _ = fs::remove_file(folder_sorts_file()); }
 
 /// Whether the rows of `dir` are shown under date headings: Windows groups the Downloads folder by date out of the box,
 /// and the folder menu can switch grouping on everywhere (or off in Downloads).
@@ -346,8 +383,10 @@ pub(super) fn rows_of(dir: &PathBuf) -> Option<Vec<Row>> {
     let mut dirs = vec![dir.clone()];
     if desk() { dirs.extend(sh::desktop_dirs().into_iter().skip(1)); }
     // the desktop shows the Recycle Bin like Explorer's (#219): a row named by its shell address, opened by Explorer;
-    // View -> Show Recycle Bin switches it off (#1073), while the bar's own Recycle Bin button stays independent
+    // View -> Show Recycle Bin switches it off (#1073), while the bar's own Recycle Bin button stays independent.
+    // This PC stands next to it (patch 1): Windows' desktop has it, so ours keeps it unless it is switched off.
     let mut rows = if desk() && !bin_hidden() { vec![Row { name: BIN.into(), dir: false, size: 0, time: 0, icon: -1, thumb: -2, hdr: false, grp: -1 }] } else { vec![] };
+    if desk() && !pc_hidden() { rows.push(Row { name: PC.into(), dir: false, size: 0, time: 0, icon: -1, thumb: -2, hdr: false, grp: -1 }); }
     for (n, d) in dirs.iter().enumerate() {
         let Ok(rd) = fs::read_dir(d) else { if n == 0 { return None } else { continue } };
         for e in rd.flatten() {
@@ -570,6 +609,16 @@ pub(super) fn load(h: HWND, dir: PathBuf) {
         clear_search_live();
         ui::set_search(None); // a folder again: the pill shows its path, and rows group again
         ui::place_edit(ST.with_borrow(|st| st.tab));
+        // a folder opens with the sort it was left in, or with the global default (patch 1)
+        let mut eff = fs::read_to_string(places::sort_file()).ok().as_deref().and_then(places::parse_sort);
+        if let Some((c, a)) = saved_folder_sort(&dir) { eff = Some((c, a)); }
+        if let Some((c, a)) = eff {
+            SORT_COL.store(c, Relaxed);
+            SORT_ASC.store(a, Relaxed);
+        }
+        // the view follows too: This PC keeps its own grid (the default) and details behind its marker (patch 1)
+        let on = if this_pc(&dir) && !ui::searching() { !pc_details_marker().exists() } else { THUMBS.load(Relaxed) };
+        ST.with_borrow_mut(|st| st.thumbs = on);
     }
     let Some(rows) = rows_of(&dir) else { return };
     load_rows(h, dir, seen, rows);
@@ -721,7 +770,7 @@ pub(super) fn list_view(list: HWND, drives: bool) {
         return;
     }
     ui::drive_columns(list, drives);
-    let thumbs = ST.with_borrow(|st| st.thumbs) && !drives;
+    let thumbs = ST.with_borrow(|st| st.thumbs); // This PC too (patch 1): its grid is the default, details its choice
     let mode = if thumbs { icons } else { LV_VIEW_DETAILS };
     if put(list, LVM_GETVIEW, 0, 0) != mode as isize {
         ui::row_height(list, !thumbs);
@@ -755,7 +804,7 @@ pub(super) fn selected() -> (HWND, PathBuf, Vec<PathBuf>) {
         loop {
             i = put(st.list, LVM_GETNEXTITEM, i as usize, LVNI_SELECTED as isize);
             let Some(r) = usize::try_from(i).ok().and_then(|i| st.rows.get(i)) else { break };
-            if !r.hdr && r.name != BIN { sel.push(st.dir.join(&r.name)); } // the bin is no file: not deleted, copied or dragged
+            if !r.hdr && r.name != BIN && r.name != PC { sel.push(st.dir.join(&r.name)); } // the bin and This PC are no files: not deleted, copied or dragged
         }
         (st.list, st.dir.clone(), sel)
     })

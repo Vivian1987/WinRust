@@ -161,7 +161,7 @@ pub(super) fn copy_path_label() -> &'static str { t!("Копировать ка�
 
 pub(super) fn properties_label() -> &'static str { t!("Свойства", "Properties", ja: "プロパティ", pt: "Propriedades", zh: "属性", es: "Propiedades", de: "Eigenschaften", fr: "Propriétés", tr: "Özellikler", tw: "內容", uk: "Властивості") }
 
-pub(super) fn more_label() -> &'static str { t!("Дополнительные параметры", "Show more options", pt: "Mostrar mais opções", zh: "显示更多选项", es: "Mostrar más opciones", de: "Weitere Optionen anzeigen", fr: "Afficher plus d’options", tw: "顯示其他選項", uk: "Додаткові параметри") }
+pub(super) fn more_label() -> &'static str { t!("Системное меню", "System menu", ja: "システム メニュー", pt: "Menu do sistema", zh: "系统菜单", es: "Menú del sistema", de: "Systemmenü", fr: "Menu système", tr: "Sistem menüsü", tw: "系統選單", ko: "시스템 메뉴", uk: "Системне меню") }
 
 pub(super) fn cmd_label() -> &'static str { t!("Открыть командную строку здесь", "Open cmd here", ja: "ここでコマンド プロンプトを開く", pt: "Abrir cmd aqui", zh: "在此处打开命令提示符", es: "Abrir cmd aquí", de: "Eingabeaufforderung hier öffnen", fr: "Ouvrir l’invite de commandes ici", tr: "cmd'yi burada aç", tw: "在此處開啟命令提示字元", uk: "Відкрити командний рядок тут") }
 

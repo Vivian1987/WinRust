@@ -127,6 +127,9 @@ static LABEL_OLD: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsiz
 
 /// The Recycle Bin's shell address: the name of its row on the desktop.
 const BIN: &str = "::{645FF040-5081-101B-9F08-00AA002F954E}";
+/// This PC on the desktop, named by its shell address like the bin's row (patch 1); shown by default, the View menu's
+/// "Show This PC" or the settings' Personalization switch hides it.
+const PC: &str = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
 /// Whether the bin holds anything: 0 not known yet, 1 empty, 2 full. Asked off the UI thread (a big bin is slow to count).
 static BIN_FULL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 thread_local! { static BIN_SHOWN: std::cell::Cell<u8> = const { std::cell::Cell::new(0) }; }
@@ -166,7 +169,7 @@ struct State { list: HWND, main_list: HWND, glist: HWND, grouped_icons: bool, co
 thread_local! {
     static ST: RefCell<State> = const { RefCell::new(State { list: 0 as _, main_list: 0 as _, glist: 0 as _, grouped_icons: false, collapsed: 0, hidden: [const { Vec::new() }; 8], tab: 0 as _, edit: 0 as _, dir: PathBuf::new(), rows: vec![], labels: vec![], thumbs: false, himl: 0, ghiml: 0, tabs: vec![], active: 0, hist: Hist { v: vec![], pos: 0 } }) };
 }
-static SORT_COL: AtomicUsize = AtomicUsize::new(0); // 0 name, 1 size, 2 modified
+static SORT_COL: AtomicUsize = AtomicUsize::new(0); // 0 name, 1 modified, 2 type, 3 size
 static SORT_ASC: AtomicBool = AtomicBool::new(true);
 static SHOW_HIDDEN: AtomicBool = AtomicBool::new(false); // Ctrl+H
 static NAV: AtomicBool = AtomicBool::new(false); // loading from the back / forward trail: do not record it again
@@ -1242,14 +1245,15 @@ mod tests {
     }
 
     #[test]
-    fn folders_first_then_by_the_chosen_column() {
+    fn folders_first_only_on_the_name_sort() {
         let mut v = vec![r("b.txt", false, 5, 1), r("A", true, 0, 2), r("a.txt", false, 9, 3)];
         sort_rows(&mut v, 0, true, false);
         assert_eq!(names(&v), ["A", "a.txt", "b.txt"]);
-        sort_rows(&mut v, 3, false, false); // biggest first, the folder still on top
-        assert_eq!(names(&v), ["A", "a.txt", "b.txt"]);
+        // patch 1: by size or date the folders and the files interleave, like Explorer's date and size sorts
+        sort_rows(&mut v, 3, false, false); // biggest first
+        assert_eq!(names(&v), ["a.txt", "b.txt", "A"]);
         sort_rows(&mut v, 1, true, false); // oldest first
-        assert_eq!(names(&v), ["A", "b.txt", "a.txt"]);
+        assert_eq!(names(&v), ["b.txt", "A", "a.txt"]);
     }
 
     #[test]

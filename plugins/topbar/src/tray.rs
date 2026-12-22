@@ -49,9 +49,6 @@ pub(super) unsafe fn watch_explorer(bar: HWND, tray: HWND) {
 /// TYPE_E_ELEMENTNOTFOUND) and showed on every desktop. Like at sign-in (wait_for_explorer), the host is gone until the new
 /// Explorer is the shell with its taskbar up, or 15 s have passed; at once when no Explorer is coming (rs-shell lent it).
 pub(super) unsafe fn explorer_gone(bar: HWND) {
-    if CLOSING.load(Relaxed) {
-        return;
-    }
     WATCHED.set(0);
     argus::release(bar);
     let host = HOST.replace(null_mut());
@@ -73,10 +70,6 @@ pub(super) unsafe fn explorer_gone(bar: HWND) {
 /// HOST_TIMER: the host comes back once the new Explorer was ready on two ticks in a row (it may still be starting up when
 /// its taskbar appears), and the apps register their icons with us again.
 pub(super) unsafe fn host_back(bar: HWND) {
-    if CLOSING.load(Relaxed) {
-        KillTimer(bar, HOST_TIMER);
-        return;
-    }
     let (due, was) = HOST_WAIT.get();
     let ready = winrust_common::settings::explorer_ready();
     HOST_WAIT.set((due, ready));
@@ -88,7 +81,7 @@ pub(super) unsafe fn host_back(bar: HWND) {
     announce();
 }
 
-/// Tears down our Shell_TrayWnd host while handing the shell back to Explorer (or on exit).
+/// Tears down our Shell_TrayWnd host on exit: the tray icons and the buttons go back to Explorer's tray.
 pub(super) unsafe fn release_host(bar: HWND) {
     argus::release(bar); // its original parent must still exist
     KillTimer(bar, HOST_TIMER);
@@ -99,14 +92,6 @@ pub(super) unsafe fn release_host(bar: HWND) {
         DestroyWindow(host);
     }
     NOTIFY.set(null_mut());
-}
-
-/// Restores our Shell_TrayWnd host after a failed or timed-out Explorer handoff.
-pub(super) unsafe fn restore_host() {
-    if HOST.get().is_null() {
-        create_host();
-        announce();
-    }
 }
 
 /// The tray part of the bar in its client coordinates: from the first tray icon to the end of the clock (`span`, along the
