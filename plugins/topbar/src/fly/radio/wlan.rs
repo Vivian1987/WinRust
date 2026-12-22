@@ -1,103 +1,5 @@
-//! topbar flyouts: Wi-Fi networks, the radio and brightness.
-//! (split out of fly.rs; shares its items through `super::*`).
-
 use super::*;
 
-pub(super) fn auth_name(a: i32) -> &'static str {
-    match a {
-        1 => t!("Открытая", "Open", ja: "オープン", pt: "Aberta", zh: "开放", es: "Abrir", de: "Offen", tr: "Aç", tw: "開放", uk: "Відкрита"),
-        2 => "WEP",
-        3 => "WPA",
-        4 => "WPA‑Personal",
-        6 => "WPA2",
-        7 => "WPA2‑Personal",
-        8 => "WPA3",
-        9 => "WPA3‑Personal",
-        _ => t!("Защищено", "Secured", ja: "保護あり", pt: "Protegida", zh: "已加密", es: "Protegida", de: "Gesichert", fr: "Sécurisé", tr: "Güvenli", tw: "已加密", uk: "Захищено"),
-    }
-}
-
-pub(super) fn phy_name(t: i32) -> &'static str {
-    match t {
-        7 => "Wi‑Fi 4",
-        8 => "Wi‑Fi 5",
-        10 => "Wi‑Fi 6",
-        11 => "Wi‑Fi 7",
-        4..=6 => "802.11a/b/g",
-        _ => "Wi‑Fi",
-    }
-}
-
-/// Hex of an SSID's bytes, as a WLAN profile's `<SSID><hex>` wants it.
-fn ssid_hex(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02X}")).collect()
-}
-
-/// The row label and profile key of an SSID. Plain UTF-8 normally; an SSID that is not valid UTF-8 carries its bytes
-/// in brackets, so two different networks that both decode to the same replacement character never share one row or
-/// one profile name (#1338).
-fn ssid_label(b: &[u8]) -> String {
-    match std::str::from_utf8(b) {
-        Ok(s) => s.to_string(),
-        Err(_) => format!("{} [{}]", String::from_utf8_lossy(b), ssid_hex(b)),
-    }
-}
-
-/// The built-in panel through the video driver (`\\.\LCD`, what Windows' own slider talks to): needs no admin rights and no
-/// PowerShell. IOCTL_VIDEO_QUERY_DISPLAY_BRIGHTNESS 0x230498 answers (policy, AC %, DC %); IOCTL_VIDEO_SET_DISPLAY_BRIGHTNESS
-/// 0x23049C takes the same three bytes (policy 3: both). No panel (a desktop PC) = the open fails.
-pub(super) fn lcd_io(code: u32, input: Option<[u8; 3]>) -> Option<[u8; 3]> {
-    use windows_sys::Win32::{
-        Storage::FileSystem::{CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING},
-        System::IO::DeviceIoControl,
-    };
-    unsafe {
-        let h = CreateFileW(wide(r"\\.\LCD").as_ptr(), 0xC000_0000, FILE_SHARE_READ | FILE_SHARE_WRITE, null(), OPEN_EXISTING, 0, null_mut());
-        if h == INVALID_HANDLE_VALUE {
-            return None;
-        }
-        let (mut out, mut n) = ([0u8; 3], 0u32);
-        let ok = match input {
-            Some(i) => DeviceIoControl(h, code, i.as_ptr().cast(), 3, null_mut(), 0, &mut n, null_mut()),
-            None => DeviceIoControl(h, code, null(), 0, out.as_mut_ptr().cast(), 3, &mut n, null_mut()),
-        } != 0;
-        CloseHandle(h);
-        ok.then_some(out)
-    }
-}
-
-/// The screen's brightness as the panel's driver gives it, None when there is no such panel (a desktop monitor).
-/// Never WMI: the island asks twice a second.
-pub(crate) fn brightness_fast() -> Option<i32> {
-    let ac = unsafe {
-        let mut s: windows_sys::Win32::System::Power::SYSTEM_POWER_STATUS = zeroed();
-        windows_sys::Win32::System::Power::GetSystemPowerStatus(&mut s) != 0 && s.ACLineStatus == 1
-    };
-    lcd_io(0x23_0498, None).map(|b| if ac { b[1] } else { b[2] } as i32).filter(|v| *v <= 100)
-}
-
-pub(super) fn read_brightness() -> i32 {
-    let ac = unsafe {
-        let mut s: windows_sys::Win32::System::Power::SYSTEM_POWER_STATUS = zeroed();
-        windows_sys::Win32::System::Power::GetSystemPowerStatus(&mut s) != 0 && s.ACLineStatus == 1
-    };
-    lcd_io(0x23_0498, None).map(|b| if ac { b[1] } else { b[2] } as i32).filter(|v| *v <= 100).or_else(|| {
-        // no answer from the driver: WMI (some panels only show up there)
-        crate::wmi::int(r"root\WMI", "SELECT CurrentBrightness FROM WmiMonitorBrightness", "CurrentBrightness")
-    }).unwrap_or(-1)
-}
-
-pub(super) fn set_brightness(v: i32) {
-    std::thread::spawn(move || {
-        let b = v.clamp(0, 100) as u8;
-        if lcd_io(0x23_049C, Some([3, b, b])).is_none() {
-            crate::wmi::set_brightness(b);
-        }
-        wake_reads(BRIGHTNESS_CHANGED);
-    });
-}
-
-/// Runs `f` for every Wi-Fi adapter with one open WLAN handle.
 pub(super) unsafe fn for_each_wlan(mut f: impl FnMut(HANDLE, &windows_sys::core::GUID)) {
     let (mut h, mut ver) = (null_mut(), 0u32);
     if !winrust_common::wlan_api() || WlanOpenHandle(2, null(), &mut ver, &mut h) != 0 {
@@ -115,7 +17,7 @@ pub(super) unsafe fn for_each_wlan(mut f: impl FnMut(HANDLE, &windows_sys::core:
 }
 
 /// Runs `f` with an open WLAN handle for the adapter `g`.
-pub(super) unsafe fn with_iface<T>(g: &windows_sys::core::GUID, f: impl FnOnce(HANDLE, &windows_sys::core::GUID) -> T) -> Option<T> {
+pub(in crate::fly) unsafe fn with_iface<T>(g: &windows_sys::core::GUID, f: impl FnOnce(HANDLE, &windows_sys::core::GUID) -> T) -> Option<T> {
     let (mut h, mut ver) = (null_mut(), 0u32);
     if !winrust_common::wlan_api() || WlanOpenHandle(2, null(), &mut ver, &mut h) != 0 {
         return None;
@@ -175,7 +77,7 @@ pub(super) unsafe fn read_one(h: HANDLE, g: &windows_sys::core::GUID) -> (Vec<Ne
     }
 }
 
-pub(super) unsafe fn read_nets(scan: bool) -> NetworkSnapshot {
+pub(in crate::fly) unsafe fn read_nets(scan: bool) -> NetworkSnapshot {
     let mut nets: Vec<Net> = vec![];
     let mut conn: Option<Conn> = None;
     let mut denied = false;
@@ -200,7 +102,7 @@ pub(super) unsafe fn read_nets(scan: bool) -> NetworkSnapshot {
     NetworkSnapshot { nets, conn, denied }
 }
 
-pub(super) unsafe fn apply_networks(n: NetworkSnapshot) {
+pub(in crate::fly) unsafe fn apply_networks(n: NetworkSnapshot) {
     NETS.set(n.nets);
     CONN.set(n.conn);
     NO_ACCESS.set(n.denied);
@@ -218,14 +120,14 @@ pub(super) unsafe fn apply_networks(n: NetworkSnapshot) {
     }
 }
 
-pub(super) unsafe fn start_connecting(ssid: &str) {
+pub(in crate::fly) unsafe fn start_connecting(ssid: &str) {
     CONNECTING.set(Some((ssid.to_string(), now_ms())));
     NOTE.set(String::new());
     networks_changed();
 }
 
 /// Deletes the saved profile of `ssid` (Windows drops the connection if it is the current one).
-pub(super) unsafe fn forget(ssid: &str) {
+pub(in crate::fly) unsafe fn forget(ssid: &str) {
     let Some(p) = NETS.with_borrow(|n| n.iter().find(|n| n.ssid == ssid).and_then(|n| n.profile.clone())) else { return };
     let w = wide(&p);
     let mut ok = false;
@@ -234,7 +136,7 @@ pub(super) unsafe fn forget(ssid: &str) {
     networks_changed();
 }
 
-pub(super) unsafe fn wifi_connect(profile: &str, g: &windows_sys::core::GUID) {
+pub(in crate::fly) unsafe fn wifi_connect(profile: &str, g: &windows_sys::core::GUID) {
     let p = wide(profile);
     with_iface(g, |h, g| {
         let params = WLAN_CONNECTION_PARAMETERS { wlanConnectionMode: wlan_connection_mode_profile, strProfile: p.as_ptr(), pDot11Ssid: null_mut(), pDesiredBssidList: null_mut(), dot11BssType: dot11_BSS_type_any, dwFlags: 0 };
@@ -242,7 +144,7 @@ pub(super) unsafe fn wifi_connect(profile: &str, g: &windows_sys::core::GUID) {
     });
 }
 
-pub(super) fn esc(s: &str) -> String {
+fn esc(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
@@ -260,7 +162,7 @@ pub(super) fn join_auth(auth: i32) -> Option<&'static str> {
 }
 
 /// Saves a profile for a new network and connects. shortcut: only open and WPA/WPA2/WPA3 personal (password) networks; enterprise ones go to Windows settings.
-pub(super) unsafe fn wifi_join(n: &Net, pass: &str) {
+pub(in crate::fly) unsafe fn wifi_join(n: &Net, pass: &str) {
     let Some(auth) = join_auth(n.auth) else { return }; // enterprise: only Windows' own settings can join it
     let key = if auth == "open" { String::new() } else { pass.into() };
     let sec = if auth == "open" {
@@ -315,7 +217,7 @@ unsafe fn connected_to(g: &windows_sys::core::GUID, ssid: &str) -> bool {
     .unwrap_or(false)
 }
 
-pub(super) fn wifi_rows() -> (Vec<(i32, i32)>, Option<i32>, i32) {
+pub(in crate::fly) fn wifi_rows() -> (Vec<(i32, i32)>, Option<i32>, i32) {
     NETS.with_borrow(|n| {
         let (mut y, mut rows, mut label) = (64, vec![], None);
         for net in n.iter() {
@@ -336,7 +238,7 @@ pub(super) fn wifi_rows() -> (Vec<(i32, i32)>, Option<i32>, i32) {
 }
 
 /// Wi-Fi radio on/off (the Wi-Fi tile), software radio of every adapter (first PHY of each).
-pub(super) unsafe fn wifi_radio(on: bool) {
+pub(in crate::fly) unsafe fn wifi_radio(on: bool) {
     NET_READ.with_borrow_mut(ReadSlot::invalidate);
     crate::quick::set_wifi(on, move || unsafe { wifi_radio_wlan(on) });
 }
@@ -349,32 +251,3 @@ pub(super) unsafe fn wifi_radio_wlan(on: bool) {
     });
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn different_ssid_bytes_never_share_a_label() {
-        assert_eq!(ssid_label(b"Home"), "Home");
-        assert_eq!(ssid_label("café".as_bytes()), "café"); // valid UTF-8 is kept as it is
-        let (a, b) = (ssid_label(&[0x41, 0xFE]), ssid_label(&[0x41, 0xFF]));
-        assert_ne!(a, b, "two different SSIDs must stay two rows");
-        assert!(a.starts_with('A') && b.starts_with('A'), "{a} {b}");
-        assert!(a.contains("41FE") && b.contains("41FF"), "{a} {b}");
-        assert_eq!(ssid_hex(&[0x41, 0xFE]), "41FE");
-        assert_eq!(ssid_label(b""), "");
-    }
-
-    #[test]
-    fn only_personal_networks_are_joined_from_a_password() {
-        // open (no password), WPA, WPA2 and WPA3 personal build a profile themselves
-        assert_eq!(join_auth(1), Some("open"));
-        assert_eq!(join_auth(4), Some("WPAPSK"));
-        assert_eq!(join_auth(7), Some("WPA2PSK"));
-        assert_eq!(join_auth(9), Some("WPA3SAE"));
-        // WEP has no passphrase, and enterprise (WPA, WPA2, WPA3, 192-bit) needs what Windows settings asks for (#1339)
-        for a in [2, 3, 5, 6, 8, 10, 11, 0, -1] {
-            assert_eq!(join_auth(a), None, "auth {a}");
-        }
-    }
-}
