@@ -27,10 +27,10 @@ pub(crate) struct ThumbResult { pub era: u32, pub px: i32, pub path: PathBuf, pu
 
 struct Job { era: u32, px: i32, path: PathBuf, main: isize }
 
-/// The picture to ask for a desktop row: files only. Folders, date headings, the Recycle Bin and shortcuts keep their
-/// real icons (a shortcut shows its target's icon with the arrow overlay, not a picture).
+/// The picture to ask for a desktop row: files only. Folders, date headings, the namespace rows (Recycle Bin, This PC,
+/// Control Panel, Network) and shortcuts keep their real icons (a shortcut shows its target's icon with the arrow overlay).
 pub(crate) fn thumb_path(dir: &Path, raw_name: &str, is_dir: bool, hdr: bool) -> Option<PathBuf> {
-    if is_dir || hdr || raw_name == crate::BIN { return None; }
+    if is_dir || hdr || crate::is_special_row(raw_name) { return None; }
     let ext = Path::new(raw_name).extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).unwrap_or_default();
     if matches!(ext.as_str(), "lnk" | "url") { return None; }
     Some(dir.join(raw_name)) // a public-desktop row is already an absolute path: join replaces the desktop dir

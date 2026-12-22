@@ -345,9 +345,10 @@ pub(super) fn rows_of(dir: &PathBuf) -> Option<Vec<Row>> {
     }
     let mut dirs = vec![dir.clone()];
     if desk() { dirs.extend(sh::desktop_dirs().into_iter().skip(1)); }
-    // the desktop shows the Recycle Bin like Explorer's (#219): a row named by its shell address, opened by Explorer;
-    // View -> Show Recycle Bin switches it off (#1073), while the bar's own Recycle Bin button stays independent
-    let mut rows = if desk() && !bin_hidden() { vec![Row { name: BIN.into(), dir: false, size: 0, time: 0, icon: -1, thumb: -2, hdr: false, grp: -1 }] } else { vec![] };
+    // the desktop shows the system icons like Explorer's (#219): the Recycle Bin always (View -> Show Recycle Bin
+    // switches it off, #1073), This PC, Control Panel, Network and the user folder behind Show system icons.
+    // They are pinned on top in a fixed order and do not take part in the sort of the desktop's own rows (desk_sys.rs).
+    let mut rows = vec![];
     for (n, d) in dirs.iter().enumerate() {
         let Ok(rd) = fs::read_dir(d) else { if n == 0 { return None } else { continue } };
         for e in rd.flatten() {
@@ -364,6 +365,7 @@ pub(super) fn rows_of(dir: &PathBuf) -> Option<Vec<Row>> {
     }
     if !desk() { fill_known_sizes(dir, &mut rows); } // sizes found earlier this session: a tab opened again shows them at once
     sort_rows(&mut rows, SORT_COL.load(Relaxed), SORT_ASC.load(Relaxed), grouped);
+    if desk() { rows.splice(0..0, special_desktop_rows()); } // the pinned system rows, whatever the sort
     Some(rows)
 }
 
@@ -755,7 +757,7 @@ pub(super) fn selected() -> (HWND, PathBuf, Vec<PathBuf>) {
         loop {
             i = put(st.list, LVM_GETNEXTITEM, i as usize, LVNI_SELECTED as isize);
             let Some(r) = usize::try_from(i).ok().and_then(|i| st.rows.get(i)) else { break };
-            if !r.hdr && r.name != BIN { sel.push(st.dir.join(&r.name)); } // the bin is no file: not deleted, copied or dragged
+            if !r.hdr && !is_special_row(&r.name) { sel.push(st.dir.join(&r.name)); } // namespace rows and the home folder are no files: not deleted, copied or dragged
         }
         (st.list, st.dir.clone(), sel)
     })
