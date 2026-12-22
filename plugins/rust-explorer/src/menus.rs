@@ -206,6 +206,13 @@ pub(super) fn quick_menu(h: HWND, paths: &[PathBuf], extra: &[(u32, &str)], at: 
         add(MENU_CUT, "\u{E8C6}", t!("Вырезать", "Cut", ja: "切り取り", pt: "Recortar", zh: "剪切", es: "Cortar", de: "Ausschneiden", fr: "Couper", tw: "剪下", uk: "Вирізати"));
         add(MENU_COPY, "\u{E8C8}", t!("Копировать", "Copy", ja: "コピー", pt: "Copiar", zh: "复制", es: "Copiar", de: "Kopieren", fr: "Copier", tr: "Kopyala", tw: "複製", uk: "Копіювати"));
         add(MENU_COPY_PATH, "\u{E71B}", copy_path_label());
+        add(MENU_COPY_NAME, "\u{E8C8}", t!(
+            "Копировать имя", "Copy name",
+            ja: "名前をコピー", pt: "Copiar nome", zh: "复制名称",
+            es: "Copiar nombre", de: "Namen kopieren", fr: "Copier le nom",
+            tr: "Adı kopyala", tw: "複製名稱", ko: "이름 복사",
+            uk: "Копіювати ім'я", cs: "Kopírovat název"
+        ));
         let share_entries = share::append_submenu(m, paths);
         reuse(MENU_RENAME, "\u{E8AC}");
         add(MENU_DELETE, "\u{E74D}", t!("Удалить", "Delete", ja: "削除", pt: "Excluir", zh: "删除", es: "Eliminar", de: "Löschen", fr: "Supprimer", tr: "Sil", tw: "刪除", uk: "Видалити"));
@@ -302,6 +309,12 @@ pub(super) fn item_menu(h: HWND, dir: &Path, paths: &[PathBuf], at: Option<POINT
         Ok(sh::MenuChoice::Custom(MENU_EDIT)) => run_verb(h, &paths[0], "edit"),
         Ok(sh::MenuChoice::Custom(id @ (MENU_CUT | MENU_COPY))) => if let Err(e) = sh::clip_set(h, paths, id == MENU_CUT) { warn(h, &e.message()) },
         Ok(sh::MenuChoice::Custom(MENU_COPY_PATH)) => if let Err(e) = sh::clip_text(h, &path_text(paths)) { warn(h, &e.message()) },
+        Ok(sh::MenuChoice::Custom(MENU_COPY_NAME)) => {
+            let names: Vec<String> = paths.iter().filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).collect();
+            if !names.is_empty() {
+                if let Err(e) = sh::clip_text(h, &names.join("\r\n")) { warn(h, &e.message()) }
+            }
+        }
         Ok(sh::MenuChoice::Custom(MENU_DELETE)) | Ok(sh::MenuChoice::Delete) => {
             delete_in_background(h, paths);
         }
@@ -380,6 +393,13 @@ fn quick_nav_menu(h: HWND, path: &Path, pinned: bool, onedrive: Option<(u32, &st
         menu::sep(m);
         if real {
             add(MENU_COPY_PATH, "\u{E71B}", copy_path_label());
+        add(MENU_COPY_NAME, "\u{E8C8}", t!(
+            "Копировать имя", "Copy name",
+            ja: "名前をコピー", pt: "Copiar nome", zh: "复制名称",
+            es: "Copiar nombre", de: "Namen kopieren", fr: "Copier le nom",
+            tr: "Adı kopyala", tw: "複製名稱", ko: "이름 복사",
+            uk: "Копіювати ім'я", cs: "Kopírovat název"
+        ));
             if wt().is_some() { add(MENU_TERM, "\u{E756}", term_label()); } else { add(MENU_CMD, "\u{E756}", cmd_label()); }
             add(MENU_PROPERTIES, "\u{E946}", properties_label());
         }

@@ -676,6 +676,7 @@ unsafe fn click_after_press(h: i32, left: bool, mid: bool, press: Option<ToggleP
         }
         VOL_I | BAT_I | DEV_I => fly::toggle_click(fly::Kind::Quick),
         CLOCK | BELL if left => fly::toggle_click(fly::Kind::Cal), // the notifications are under the calendar
+        CLOCK if mid => clock::toggle_seconds(),
         CLOCK => clock_menu(tip_cx(&bar_layout(BAR.load(Relaxed) as HWND), CLOCK)), // right click: date and time and notifications (#126)
         SHOWDESK if left => winrust_common::desktop::toggle(),
         POW_R | POW_S | POW_H if left => power_click(h),
@@ -1264,7 +1265,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     tray::hover::start(hwnd, None, h);
                 } else if h != NONE {
                     // the Mac shows an app's name at once; its windows' previews only when the pointer rests
-                    SetTimer(hwnd, 2, if mac_dock() { 380 } else { 450 }, None);
+                    SetTimer(hwnd, 2, 150, None);
                 }
                 InvalidateRect(hwnd, null(), 0);
             }
@@ -1278,6 +1279,25 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         // the wheel on the Task View button goes through the virtual desktops (#367), with Explorer's own shortcuts
         WM_MOUSEWHEEL if HOT.get() == TASKVIEW && !find_other("Shell_TrayWnd").is_null() => step_desktops(if (wp >> 16) as i16 > 0 { -1 } else { 1 }),
+        WM_MOUSEWHEEL if HOT.get() == BAT_I => {
+            if let Some(cur) = fly::brightness_fast() {
+                let next = if (wp >> 16) as i16 > 0 { cur.saturating_add(5).min(100) } else { cur.saturating_sub(5) };
+                fly::set_brightness(next);
+                press(BAT_I);
+                KillTimer(hwnd, 2);
+                let tip = t!(
+                    "Яркость {next}%", "Brightness {next}%",
+                    ja: "明るさ {next}%", pt: "Brilho {next}%", zh: "亮度 {next}%",
+                    es: "Brillo {next}%", de: "Helligkeit {next}%", fr: "Luminosité {next}%",
+                    tr: "Parlaklık %{next}", tw: "亮度 {next}%", ko: "밝기 {next}%",
+                    uk: "Яскравість {next}%", cs: "Jas {next}%"
+                ).replace("{next}", &next.to_string());
+                if !fly::any_open() && show_tip(tip, tip_cx(&bar_layout(hwnd), BAT_I), false) {
+                    SetTimer(hwnd, 6, 1200, None);
+                }
+                InvalidateRect(hwnd, null(), 0);
+            }
+        }
         WM_MOUSEWHEEL => {
             add_volume(if (wp >> 16) as i16 > 0 { 2 } else { -2 }); // wheel anywhere on the bar = volume
             press(VOL_I); // the speaker flashes so it is clear what the wheel changed

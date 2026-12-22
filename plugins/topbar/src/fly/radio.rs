@@ -87,7 +87,7 @@ pub(super) fn read_brightness() -> i32 {
     }).unwrap_or(-1)
 }
 
-pub(super) fn set_brightness(v: i32) {
+pub(crate) fn set_brightness(v: i32) {
     std::thread::spawn(move || {
         let b = v.clamp(0, 100) as u8;
         if lcd_io(0x23_049C, Some([3, b, b])).is_none() {

@@ -20,6 +20,7 @@ pub(crate) use start::*;
 use radio::*;
 use bt::*;
 pub(crate) use radio::brightness_fast; // the island reads it for its readout
+pub(crate) use radio::set_brightness;
 use start_pins_ui::*;
 use calendar::*;
 use tiles::*;
@@ -1848,7 +1849,11 @@ unsafe fn run_act(a: Act, rect: RECT, x: i32) {
                 }
                 _ => {
                     let args = winrust_common::power::Action::ShutDown.shutdown_args().unwrap_or(&["/s", "/t", "0"]);
-                    let _ = Command::new("shutdown").args(args).creation_flags(NO_WINDOW).spawn();
+                    let exe = std::env::var_os("SystemRoot")
+                        .map(|r| std::path::PathBuf::from(r).join(r"System32\shutdown.exe"))
+                        .filter(|p| p.is_file())
+                        .unwrap_or_else(|| std::path::PathBuf::from("shutdown"));
+                    let _ = Command::new(exe).args(args).creation_flags(NO_WINDOW).spawn();
                 }
             }
         }

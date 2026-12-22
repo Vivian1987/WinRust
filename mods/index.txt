@@ -8,3 +8,8 @@ window-snap.rhai | Window snapper | Global hotkeys to snap the active window lef
 media-widget.rhai | Media controller | Media playback hotkeys and quick commands for play/pause, next, previous, and mute | Resolutefemi
 snippets.rhai | Text snippets | Expands ;date, ;time, and ;sig into formatted text anywhere you type | Resolutefemi
 tianyungong.rhai | 西螺天云宮萬年曆 | R5.2.1 · Offline lunar calendar, reminders and clock previews with shortcuts and 13 UI languages | eric2100
+quick-notes.rhai | Quick notes | Save and search quick scratchpad notes from Alt+Space | Resolutefemi
+focus-badge.rhai | Focus badge | Shows or hides a Focus moon badge on the top bar with a hotkey or command | Resolutefemi
+break-reminder.rhai | Break reminder | Reminds you every 45 minutes to take a short break and rest your eyes | Resolutefemi
+quick-links.rhai | Quick links | Open GitHub, Gmail, YouTube, or WinRust directly from Alt+Space | Resolutefemi
+color-preview.rhai | Hex color preview | Converts #RRGGBB hex codes to rgb(r, g, b) inline in Alt+Space | Resolutefemi

@@ -209,6 +209,7 @@ const MENU_LOCATION: u32 = 0x9019;
 const MENU_OPEN_TAB: u32 = 0x901A;
 const MENU_RUNAS: u32 = 0x901C;
 const MENU_EDIT: u32 = 0x901D;
+const MENU_COPY_NAME: u32 = 0x901E;
 
 
 

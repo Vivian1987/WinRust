@@ -418,7 +418,15 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                 return 1;
             }
         }
-        if k.flags & LLKHF_INJECTED == 0 {
+        // Allow Precision Touchpad injected gesture chords (e.g. 3-finger/4-finger swipe: Win+Tab, Alt+Tab, Win+D, Ctrl+Win+Arrows)
+        // while still ignoring our own synthetic 0xE8 / modifier key events.
+        let injected_gesture = (k.flags & LLKHF_INJECTED != 0)
+            && k.vkCode != 0xE8
+            && !matches!(
+                k.vkCode as u16,
+                VK_LWIN | VK_RWIN | VK_CONTROL | VK_LCONTROL | VK_RCONTROL | VK_MENU | VK_LMENU | VK_RMENU | VK_SHIFT | VK_LSHIFT | VK_RSHIFT
+            );
+        if (k.flags & LLKHF_INJECTED == 0) || injected_gesture {
             if !down0 && WIN_HELD.load(Relaxed) == k.vkCode {
                 WIN_HELD.store(0, Relaxed); // also when Win was let go first
             }
