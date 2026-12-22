@@ -12,13 +12,13 @@ pub(super) fn replaced_by_wintools(path: &str) -> bool {
 }
 
 /// The Start menu folder a shortcut sits in (the first one below "Programs").
-pub(super) fn group_of(path: &str) -> Option<&str> {
+pub(in crate::fly) fn group_of(path: &str) -> Option<&str> {
     path.split_once(r"\Start Menu\Programs\")?.1.split_once('\\').map(|p| p.0)
 }
 
 /// What Windows' own Start does with an entry of the list.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub(super) enum Shown {
+pub(in crate::fly) enum Shown {
     App,
     Tool, // one of Windows' own tools: in the Windows Tools folder, as Windows 11 keeps them
     No,   // a manual, web link, installer or uninstaller: Windows' Start does not list it
@@ -32,7 +32,7 @@ pub(super) fn windows_tools() -> &'static str {
 /// How Windows' own Start shows an entry. `folder`: its Start menu folder (None at the top), `target`: what it opens, in lower
 /// case (the Apps folder id when it has no shortcut, "" when the shortcut names no file), `windir`: %SystemRoot% in lower case,
 /// `shortcut`: the entry is a .lnk of the Start menu folders.
-pub(super) fn shown_like_windows(folder: Option<&str>, name: &str, target: &str, windir: &str, shortcut: bool) -> Shown {
+pub(in crate::fly) fn shown_like_windows(folder: Option<&str>, name: &str, target: &str, windir: &str, shortcut: bool) -> Shown {
     const TOOLS: [&str; 7] = ["administrative tools", "accessories", "system tools", "windows powershell", "windows accessories", "windows administrative tools", "windows system"];
     const NOT_APPS: [&str; 16] = ["txt", "rtf", "pdf", "chm", "hlp", "htm", "html", "md", "doc", "docx", "xps", "log", "ini", "nfo", "msi", "url"];
     let folder = folder.map(str::to_lowercase);
@@ -65,7 +65,7 @@ pub(super) fn shown_like_windows(folder: Option<&str>, name: &str, target: &str,
 /// The file an Apps folder item of a desktop app opens, in lower case: its id is that path, often below a known folder
 /// ("{6D809377-6AF0-444B-8957-A3773F02200E}\VideoLAN\VLC\vlc.exe" is in Program Files). None for packaged apps and AUMIDs.
 #[cfg(test)]
-pub(super) fn apps_folder_target(id: &str) -> Option<String> {
+pub(in crate::fly) fn apps_folder_target(id: &str) -> Option<String> {
     folder_target(id, &mut Default::default())
 }
 
@@ -87,7 +87,7 @@ fn folder_target(id: &str, roots: &mut std::collections::HashMap<String, String>
 
 /// The list with nothing typed: `first` (the pinned apps), then loose apps and folders A to Z; the open folder's apps under it.
 /// `keys[i]`: (the folder entry i is listed under, the folder whose row entry i is).
-pub(super) fn grouped(keys: &[(Option<&str>, Option<&str>)], first: Vec<usize>, open: &str) -> Vec<usize> {
+pub(in crate::fly) fn grouped(keys: &[(Option<&str>, Option<&str>)], first: Vec<usize>, open: &str) -> Vec<usize> {
     let has_row = |g: &str| keys.iter().any(|k| k.1 == Some(g));
     let mut v = first;
     let pinned = v.len();

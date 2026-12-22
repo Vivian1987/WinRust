@@ -1,6 +1,8 @@
 //! Background Start menu shortcut and UWP app discovery.
 
 use super::*;
+use super::catalog::{Shown, replaced_by_wintools, shown_like_windows, windows_tools};
+use super::layout::has_exe_suffix;
 use super::catalog::catalog;
 use super::layout::BORN;
 

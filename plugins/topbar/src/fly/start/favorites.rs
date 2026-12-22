@@ -1,13 +1,14 @@
 //! Start menu favorites / pinned-row computation.
 
 use super::*;
+use super::layout::row_h;
 use super::layout::{CAP_H, born_of};
 
-pub(super) const FAV_H: i32 = 104; // the first row, with the room for the hairline under the tiles
-pub(super) const FAV_ROW: i32 = 96; // every further row
-pub(super) const FAV_N: usize = 6; // tiles in a row
+pub(in crate::fly) const FAV_H: i32 = 104; // the first row, with the room for the hairline under the tiles
+pub(in crate::fly) const FAV_ROW: i32 = 96; // every further row
+pub(in crate::fly) const FAV_N: usize = 6; // tiles in a row
 pub(super) const FAV_ROWS: usize = 4;
-pub(super) fn fav_on() -> bool {
+pub(in crate::fly) fn fav_on() -> bool {
     QUERY.with_borrow(|q| q.is_empty()) && fav_show()
 }
 /// The favourites are part of this Start, whether a search hides them right now or not.
@@ -22,13 +23,13 @@ pub(super) fn favorites_lead(query_empty: bool, favorites_visible: bool, chosen:
 }
 
 /// Whether the macOS-style favourites lead: only until the user chooses a list row explicitly.
-pub(super) fn favs_lead() -> bool {
+pub(in crate::fly) fn favs_lead() -> bool {
     favorites_lead(QUERY.with_borrow(|q| q.is_empty()), fav_on(), CHOSEN.get())
 }
 /// Start's quick access in the macOS style: the apps pinned to Start, then the ones opened most. As many rows of
 /// six as the settings ask for (two unless changed); more pins than those hold open further rows, up to four
 /// (indices into APPS; folders are left out).
-pub(super) fn favorites() -> Vec<usize> {
+pub(in crate::fly) fn favorites() -> Vec<usize> {
     // asked for on every layout and every pointer move: worked out a few times a second at most
     thread_local! { static LAST: RefCell<(u64, usize, Vec<usize>)> = const { RefCell::new((0, 0, Vec::new())) }; }
     let n = APPS.lock().unwrap().len();

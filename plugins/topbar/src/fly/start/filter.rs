@@ -1,6 +1,9 @@
 //! Start menu search filtering, Windows recent history, and keyboard/Enter target selection.
 
 use super::*;
+use super::catalog::grouped;
+use super::favorites::pin_alive;
+use super::layout::pick_recent;
 use super::favorites::pin_name;
 use super::layout::BORN;
 
@@ -11,7 +14,7 @@ thread_local! {
     static WINDOWS_RECENT: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
-pub(super) fn clear_windows_recent() {
+pub(in crate::fly) fn clear_windows_recent() {
     WINDOWS_RECENT.with_borrow_mut(Vec::clear);
 }
 
@@ -30,7 +33,7 @@ pub(super) fn push_windows_recent(recent: &mut Vec<String>, path: &str) {
 }
 
 /// Do not remember document/folder shortcuts when the optional unfiltered Start list is enabled.
-pub(super) unsafe fn note_windows_recent_launch(app: &AppEntry) {
+pub(in crate::fly) unsafe fn note_windows_recent_launch(app: &AppEntry) {
     if crate::mac() || crate::start_recent_layout() == crate::StartRecentLayout::Off || app.loose || !windows_recent_candidate(app) {
         return;
     }
@@ -79,7 +82,7 @@ pub(super) fn windows_recent(all: Vec<usize>) -> (Vec<usize>, Seg) {
     (head, seg)
 }
 
-pub(super) fn filtered() -> Vec<usize> {
+pub(in crate::fly) fn filtered() -> Vec<usize> {
     let (mut all, mut seg) = filtered_all();
     if !crate::mac() {
         (all, seg) = windows_recent(all);
@@ -179,7 +182,7 @@ pub(super) fn filtered_all() -> (Vec<usize>, Seg) {
 
 /// The row the arrows pick. With no explicit selection, Down starts at the first row and Up at the last;
 /// otherwise they move by a list row or grid row and clamp to the available entries.
-pub(super) fn arrow_row(chosen: Option<usize>, down: bool, step: usize, n: usize) -> usize {
+pub(in crate::fly) fn arrow_row(chosen: Option<usize>, down: bool, step: usize, n: usize) -> usize {
     debug_assert!(step > 0);
     debug_assert!(n > 0);
     match chosen {
@@ -191,20 +194,20 @@ pub(super) fn arrow_row(chosen: Option<usize>, down: bool, step: usize, n: usize
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum EnterHover {
+pub(in crate::fly) enum EnterHover {
     App(usize),
     Favorite(usize),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum EnterTarget {
+pub(in crate::fly) enum EnterTarget {
     Row(usize),
     Favorite(usize),
 }
 
 /// Enter follows a live hover when the pointer is inside Start, then the selected row; favorites are the untouched default.
 #[cfg_attr(not(test), allow(dead_code))]
-pub(super) fn enter_choice(pointer_inside: bool, hover: Option<EnterHover>, chosen: bool, selected: usize, first_favorite: Option<usize>) -> EnterTarget {
+pub(in crate::fly) fn enter_choice(pointer_inside: bool, hover: Option<EnterHover>, chosen: bool, selected: usize, first_favorite: Option<usize>) -> EnterTarget {
     if pointer_inside {
         match hover {
             Some(EnterHover::App(i)) => return EnterTarget::Row(i),

@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(super) fn score(name: &str, q: &str) -> Option<u8> {
+pub(in crate::fly) fn score(name: &str, q: &str) -> Option<u8> {
     let initials: String = name.split(|c: char| !c.is_alphanumeric()).filter_map(|w| w.chars().next()).collect();
     score_pre(name, &initials, q, q.chars().count())
 }
@@ -11,7 +11,7 @@ pub(super) fn pin_file() -> PathBuf {
     appdata_file("topbar-start.txt")
 }
 
-pub(super) fn pinned_load() {
+pub(in crate::fly) fn pinned_load() {
     let next = std::fs::read_to_string(pin_file())
         .map(|s| crate::start_pins::PinLayout::parse_with_default(&s, default_group_name()))
         .unwrap_or_default();
@@ -22,7 +22,7 @@ pub(super) fn pinned_load() {
     }
 }
 
-pub(super) fn save_pins(layout: &crate::start_pins::PinLayout) {
+pub(in crate::fly) fn save_pins(layout: &crate::start_pins::PinLayout) {
     PINNED_GEN.set(PINNED_GEN.get().wrapping_add(1));
     let _ = std::fs::write(pin_file(), layout.serialize());
 }
@@ -32,7 +32,7 @@ pub fn start_pinned(path: &str) -> bool {
 }
 
 /// Files dropped on the open Start panel are added to it; the panel stays open and the new row pulses.
-pub(super) unsafe fn on_files(hw: HWND, hd: HDROP) {
+pub(in crate::fly) unsafe fn on_files(hw: HWND, hd: HDROP) {
     let n = DragQueryFileW(hd, u32::MAX, null_mut(), 0);
     let mut added = vec![];
     for i in 0..n {
@@ -149,7 +149,7 @@ pub(super) fn loose_worker() -> &'static (Mutex<Option<(u64, String, isize)>>, C
 
 /// Programs that have no Start menu shortcut (a loose loliland.exe): asks rust-search for .exe files matching what is typed
 /// and adds them to the app list, where the normal ranking picks them up. Debounced on a single worker thread; never blocks UI.
-pub(super) fn find_loose_exes(hw: HWND) {
+pub(in crate::fly) fn find_loose_exes(hw: HWND) {
     let q = QUERY.with_borrow(|q| q.trim().to_string());
     let gen_ = EXE_GEN.fetch_add(1, Relaxed) + 1;
     if q.chars().count() < 2 {
