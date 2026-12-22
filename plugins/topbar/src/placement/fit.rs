@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn frame_overhang(style: u32, r: RECT, old: RECT, sys_fx: i32, sys_fy: i32) -> (i32, i32) {
+pub(crate) fn frame_overhang(style: u32, r: RECT, old: RECT, sys_fx: i32, sys_fy: i32) -> (i32, i32) {
     if style & WS_THICKFRAME == 0 {
         return (0, 0);
     }
@@ -12,7 +12,7 @@ pub(super) fn frame_overhang(style: u32, r: RECT, old: RECT, sys_fx: i32, sys_fy
 
 /// Target rectangle for an already-maximized window when the work area moves from `old` to `want`: trims edges that
 /// now overhang `want`, and expands edges that `want` released (or all four edges right after a display change).
-pub(super) fn maximized_rect(r: RECT, old: RECT, want: RECT, fx: i32, fy: i32, refit_all: bool) -> RECT {
+pub(crate) fn maximized_rect(r: RECT, old: RECT, want: RECT, fx: i32, fy: i32, refit_all: bool) -> RECT {
     let (wl, wt, wr, wb) = (want.left - fx, want.top - fy, want.right + fx, want.bottom + fy);
     RECT {
         left: if r.left < wl || (r.left > wl && (want.left < old.left || refit_all)) { wl } else { r.left },
@@ -49,7 +49,7 @@ pub(super) unsafe extern "system" fn fit_maximized(h: HWND, lp: isize) -> i32 {
 }
 
 /// Shrink `n` (a restore rectangle) into `work`, keeping it as large as still fits. Returns true if it changed.
-pub(super) fn clamp_rect(n: &mut RECT, work: RECT) -> bool {
+pub(crate) fn clamp_rect(n: &mut RECT, work: RECT) -> bool {
     let maxw = work.right - work.left;
     let maxh = work.bottom - work.top;
     let nw = (n.right - n.left).min(maxw);
@@ -64,7 +64,7 @@ pub(super) fn clamp_rect(n: &mut RECT, work: RECT) -> bool {
 }
 
 /// `rcNormalPosition` is in workspace coordinates: shifted by what bars take on the top and left.
-pub(super) fn workspace(work: RECT, monitor: RECT) -> RECT {
+pub(crate) fn workspace(work: RECT, monitor: RECT) -> RECT {
     let (dx, dy) = (work.left - monitor.left, work.top - monitor.top);
     RECT { left: work.left - dx, top: work.top - dy, right: work.right - dx, bottom: work.bottom - dy }
 }
@@ -73,7 +73,7 @@ pub(super) fn workspace(work: RECT, monitor: RECT) -> RECT {
 /// restoring it later leaves it past the screen edge and under the bar (#268). Clamp a maximized window's normal
 /// placement into its monitor's work area; the next restore then lands inside it. Only maximized windows: a
 /// borderless fullscreen game or a window spanning monitors is not zoomed and is left alone.
-pub(super) unsafe fn fit_normal(w: HWND) {
+pub(crate) unsafe fn fit_normal(w: HWND) {
     if IsWindowVisible(w) == 0 || IsIconic(w) != 0 || IsZoomed(w) == 0 || IsHungAppWindow(w) != 0 {
         return;
     }
@@ -98,7 +98,7 @@ pub(super) unsafe fn fit_normal(w: HWND) {
 /// leaves it past the screen edge and under the bar (#268); being restored, fit_normal no longer sees it. Shrink exactly
 /// that shape to the work area: larger than the monitor on both axes but by no more than the border. A window spanning
 /// monitors or one genuinely larger is much bigger and left alone.
-pub(super) unsafe fn fit_restored(w: HWND) {
+pub(crate) unsafe fn fit_restored(w: HWND) {
     let framed = GetWindowLongW(w, GWL_STYLE) as u32 & (WS_CAPTION | WS_THICKFRAME) == WS_CAPTION | WS_THICKFRAME;
     if !framed || IsWindowVisible(w) == 0 || IsIconic(w) != 0 || IsZoomed(w) != 0 || IsHungAppWindow(w) != 0 {
         return;

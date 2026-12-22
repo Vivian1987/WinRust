@@ -184,6 +184,7 @@ pub(super) fn reset_drift_gate() {
 
 mod fit;
 
+use fit::fit_maximized;
 pub(crate) use fit::{clamp_rect, workspace, fit_normal, fit_restored};
 #[cfg(test)]
 pub(crate) use fit::{frame_overhang, maximized_rect};
