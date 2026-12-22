@@ -3,7 +3,7 @@
 
 use super::*;
 use windows_sys::Win32::Graphics::Dwm::DwmFlush;
-use winrust_common::style::Style;
+use winrust_common::style::{Style, on_accent};
 
 /// `a` -> `b` by `t` (0..1), per channel.
 pub(super) fn mix(a: u32, b: u32, t: f32) -> u32 {
@@ -15,7 +15,7 @@ pub(super) fn theme() -> Theme {
     let p = winrust_common::style::pal();
     let up = |t: f32| mix(p.bg, p.text, t);
     let card = winrust_common::style::card();
-    Theme { bg: p.bg, side: up(0.03), card, sep: up(0.1), hover: mix(card, p.text, 0.045), accent: p.accent, fg: p.text, dim: p.dim, off: up(0.2), square: winrust_common::style::style().square() }
+    Theme { bg: p.bg, side: up(0.03), card, sep: up(0.1), hover: mix(card, p.text, 0.045), accent: p.accent, fg: p.text, dim: p.dim, off: up(0.2), square: winrust_common::style::style().square(), flat: winrust_common::style::style().flat() }
 }
 
 /// Fills `r`; `d` is the corner diameter (0 = square corners). Rounded shapes go through GDI+ for smooth edges;
@@ -151,34 +151,31 @@ pub(super) fn max_scroll(rows: usize, ch: i32) -> i32 {
 /// Paints the title bar and border in the style's colours (Windows 11; older Windows ignores the calls and keeps its own).
 pub(super) unsafe fn frame(hwnd: HWND) {
     let t = theme();
-    let set = |attr: u32, v: u32| unsafe { windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute(hwnd, attr, &v as *const u32 as _, 4) };
-    set(20, !winrust_common::style::style().light() as u32); // dark caption buttons, except on the light style
-    set(35, t.side); // caption colour: one surface with the sidebar
-    set(36, t.fg); // caption text
-    set(34, t.sep); // border
-    set(33, if t.square { 1 } else { 2 }); // corners: square / round
+    unsafe { winrust_common::style::apply_frame(hwnd, Some(t.side), Some(t.sep)) }; // the caption is one surface with the sidebar
 }
 
 /// (Re)creates the fonts when the style's face (Segoe UI Variable / Consolas) differs from the one in use.
-/// 0 body, 1 page title, 2 icons, 3 small text, 4 section headers, 5 small icons.
+/// 0 body, 1 page title, 2 icons, 3 small text, 4 section headers (the mono metadata face in the flat style), 5 small icons.
 pub(super) fn refresh_fonts() {
     thread_local! {
         static LAST_FACE: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     }
     let mono = winrust_common::style::style().mono();
+    let flat = winrust_common::style::style().flat();
     let face = winrust_common::style::ui_face();
     APP.with_borrow_mut(|a| {
         let same_face = LAST_FACE.with_borrow(|f| f.as_str() == face);
-        if a.fonts[0] != 0 && a.mono == mono && same_face {
+        if a.fonts[0] != 0 && a.mono == mono && a.flat == flat && same_face {
             return;
         }
         let font = |h: f32, w: i32, face: &str| unsafe { CreateFontW(-((h * a.dpi as f32 / 96.0).round() as i32), 0, 0, 0, w, 0, 0, 0, 1, 0, 0, 5, 0, wide(face).as_ptr()) as isize };
         let icons = winrust_common::style::icon_face();
-        let new = [font(14.5, 400, face), font(28.0, 600, face), font(16.0, 400, icons), font(12.0, 400, face), font(12.5, 600, face), font(13.0, 400, icons)];
+        let meta = winrust_common::style::meta_face();
+        let new = [font(14.5, 400, face), font(28.0, 600, face), font(16.0, 400, icons), font(12.0, 400, face), font(12.5, 600, meta), font(13.0, 400, icons)];
         for f in a.fonts.into_iter().filter(|&f| f != 0) {
             unsafe { DeleteObject(f as _) };
         }
-        (a.fonts, a.mono) = (new, mono);
+        (a.fonts, a.mono, a.flat) = (new, mono, flat);
         LAST_FACE.with_borrow_mut(|f| {
             f.clear();
             f.push_str(face);
@@ -321,7 +318,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
         let mut fast = false; // only the scroll moved
         APP.with_borrow(|a| {
             let p = |v: i32| (v as f64 * (a.dpi as f64 / 96.0)) as i32;
-            let rd = |v: i32| if t.square { 0 } else { p(v) };
+            let rd = |v: i32| if t.square { 0 } else { p(if t.flat { (v + 1) / 2 } else { v }) };
             let inset = |r: RECT, n: i32| RECT { left: r.left + n, top: r.top + n, right: r.right - n, bottom: r.bottom - n };
             let [body, title, icon, small, section, icon_s] = a.fonts;
             // a switch at the right end of `inner`: None is drawn disabled
@@ -329,11 +326,18 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                 let (w, h) = (p(42), p(24));
                 let at = home::FX.with_borrow_mut(|f| f.knob(i, on == Some(true))); // the knob glides
                 let (l, tp) = (inner.right - w, r.top + (r.bottom - r.top - h) / 2);
-                let track = if on.is_none() { mix(t.card, t.off, 0.5) } else { mix(t.off, t.accent, at) };
-                shape(mem, RECT { left: l, top: tp, right: l + w, bottom: tp + h }, track, rd(h));
+                let tr = RECT { left: l, top: tp, right: l + w, bottom: tp + h };
+                if t.flat {
+                    // the graphite look: a hairline ring around the track, the knob carries the state
+                    shape(mem, tr, t.off, rd(h));
+                    shape(mem, RECT { left: l + 1, top: tp + 1, right: l + w - 1, bottom: tp + h - 1 }, t.card, rd(h - 2));
+                } else {
+                    let track = if on.is_none() { mix(t.card, t.off, 0.5) } else { mix(t.off, t.accent, at) };
+                    shape(mem, tr, track, rd(h));
+                }
                 let k = h - p(4);
                 let kx = l + p(2) + ((w - k - p(4)) as f32 * at) as i32;
-                shape(mem, RECT { left: kx, top: tp + p(2), right: kx + k, bottom: tp + p(2) + k }, if on.is_none() { mix(t.fg, t.card, 0.5) } else { rgb(255, 255, 255) }, rd(k));
+                shape(mem, RECT { left: kx, top: tp + p(2), right: kx + k, bottom: tp + p(2) + k }, if t.flat { if on == Some(true) { t.fg } else { t.dim } } else if on.is_none() { mix(t.fg, t.card, 0.5) } else if on == Some(true) { on_accent() } else { rgb(255, 255, 255) }, rd(k));
             };
             let list = is_list_layout();
             let show_home = a.home && !list;
@@ -405,11 +409,11 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                 let (ix, iy, is) = title_icon(cw, a.dpi);
                 // while its cube is breaking the small one beside the title is not there yet
                 let whole = home::FX.with_borrow_mut(|f| f.morph()).map_or(1.0, |(_, k, _)| ((k - 0.6) / 0.4).max(0.0));
-                home::icon(mem, a.page, ix, iy, is, whole, 0.0, t.square.then_some(t.accent));
+                home::icon(mem, a.page, ix, iy, is, whole, 0.0, (t.square || t.flat).then_some(t.accent));
                 text(mem, title, &pg.title, RECT { left: cl + p(100), top: p(18), right: title_right, bottom: p(70) }, t.fg, DT_LEFT);
             } else {
                 let b = home::back_rect(cw, a.dpi);
-                home::icon(mem, a.page, (cl + p(19)) as f32, (b.top + b.bottom) as f32 / 2.0, p(34) as f32, 1.0, 0.0, t.square.then_some(t.accent));
+                home::icon(mem, a.page, (cl + p(19)) as f32, (b.top + b.bottom) as f32 / 2.0, p(34) as f32, 1.0, 0.0, (t.square || t.flat).then_some(t.accent));
                 text(mem, title, &pg.title, RECT { left: cl + p(48), top: p(18), right: title_right, bottom: p(70) }, t.fg, DT_LEFT);
             }
             }
@@ -433,7 +437,13 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                     continue;
                 }
                 if let Row::Header(s) = row {
-                    text(mem, section, s, RECT { left: cl + p(16), top: r.bottom - p(30), right: cr, bottom: r.bottom - p(8) }, t.dim, DT_LEFT);
+                    if t.flat {
+                        // the graphite look: a darker band with the uppercase title in the mono metadata face
+                        shape(mem, r, mix(t.bg, t.fg, 0.055), 0);
+                        text(mem, section, &s.to_uppercase(), RECT { left: cl + p(16), top: r.bottom - p(30), right: cr, bottom: r.bottom - p(8) }, t.dim, DT_LEFT);
+                    } else {
+                        text(mem, section, s, RECT { left: cl + p(16), top: r.bottom - p(30), right: cr, bottom: r.bottom - p(8) }, t.dim, DT_LEFT);
+                    }
                     home::veil(mem, r, t.bg, 1.0 - ap, 0);
                     continue;
                 }
@@ -651,9 +661,9 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                             let dragging = a.arr.as_ref().is_some_and(|d| d.idx == j);
                             shape(mem, mr, if j == sel { t.accent } else { t.off }, rd(6));
                             shape(mem, inset(mr, p(2)), if j == sel { mix(t.accent, t.bg, if dragging { 0.0 } else { 0.25 }) } else { mix(t.card, t.fg, 0.1) }, rd(5));
-                            text(mem, title, &(j + 1).to_string(), mr, if j == sel { rgb(255, 255, 255) } else { t.fg }, DT_CENTER);
+                            text(mem, title, &(j + 1).to_string(), mr, if j == sel { on_accent() } else { t.fg }, DT_CENTER);
                             if m.primary {
-                                shape(mem, RECT { left: x0 + (x1 - x0) / 2 - p(14), top: y1 - p(10), right: x0 + (x1 - x0) / 2 + p(14), bottom: y1 - p(6) }, if j == sel { rgb(255, 255, 255) } else { t.dim }, rd(4));
+                                shape(mem, RECT { left: x0 + (x1 - x0) / 2 - p(14), top: y1 - p(10), right: x0 + (x1 - x0) / 2 + p(14), bottom: y1 - p(6) }, if j == sel { on_accent() } else { t.dim }, rd(4));
                             }
                         }
                         RestoreDC(mem, sv);
@@ -684,7 +694,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
             if a.pending > 0 {
                 shape(mem, r, t.accent, rad);
                 let msg = tf!("Оставить этот режим? Enter: оставить, Esc или {} с: вернуть", "Keep this mode? Enter keeps it, Esc or {} s goes back", ja: "このモードを維持しますか? Enter で維持、Esc または {} 秒後に元に戻ります", pt: "Manter este modo? Enter mantém, Esc ou {} s volta ao anterior", zh: "保留此模式？按 Enter 保留，按 Esc 或 {} s 后还原", es: "¿Mantener este modo? Enter lo mantiene; Esc o {} s lo revierten", de: "Diesen Modus beibehalten? Enter behält ihn, Esc oder {} s kehrt zurück", fr: "Conserver ce mode ? Entrée pour le garder, Échap ou {} s pour revenir en arrière", tr: "Bu mod kalsın mı? Enter ile onayla; Esc veya {} sn sonra geri döner", tw: "要保留此模式嗎？按 Enter 保留，按 Esc 或等待 {} 秒後還原", uk: "Залишити цей режим? Enter: залишити, Esc або {} с: повернути", a.pending);
-                text(mem, body, &msg, RECT { left: r.left + p(18), right: r.right - p(18), ..r }, rgb(255, 255, 255), DT_LEFT);
+                text(mem, body, &msg, RECT { left: r.left + p(18), right: r.right - p(18), ..r }, on_accent(), DT_LEFT);
             } else if let Some(pr) = &a.prompt {
                 shape(mem, r, t.sep, rad);
                 shape(mem, inset(r, 1), t.card, rad);
@@ -793,7 +803,7 @@ unsafe fn paint_home(mem: HDC, a: &App, t: &Theme, cw: i32, ch: i32) {
     unsafe {
         let p = |v: i32| (v as f64 * (a.dpi as f64 / 96.0)) as i32;
         let [body, title, _, _, _, icon_s] = a.fonts;
-        let rd = |v: i32| if t.square { 0 } else { p(v) };
+        let rd = |v: i32| if t.square { 0 } else { p(if t.flat { (v + 1) / 2 } else { v }) };
         let scroll = home::FX.with_borrow_mut(|f| f.scroll(p(a.scroll)));
         // the cube being glued back is drawn by the pieces, not by its tile
         let glued = home::FX.with_borrow_mut(|f| f.morph()).filter(|m| !m.2).map(|m| m.0);
@@ -833,7 +843,7 @@ unsafe fn paint_home(mem: HDC, a: &App, t: &Theme, cw: i32, ch: i32) {
                 home::fill_rounded_on(g, c, mix(t.card, t.fg, 0.055 * lit), 1.0, d);
                 if glued != Some(i) {
                     let mx = (c.left + c.right) as f32 / 2.0;
-                    home::icon_on(g, i, mx, (c.top + p(48)) as f32 - lit * p(2) as f32, size, 1.0, press, t.square.then_some(mix(t.dim, t.accent, lit)));
+                    home::icon_on(g, i, mx, (c.top + p(48)) as f32 - lit * p(2) as f32, size, 1.0, press, (t.square || t.flat).then_some(mix(t.dim, t.accent, lit)));
                 }
             }
         });
@@ -863,7 +873,7 @@ unsafe fn paint_home(mem: HDC, a: &App, t: &Theme, cw: i32, ch: i32) {
 unsafe fn paint_sidebar(mem: HDC, a: &App, t: &Theme, cw: i32, ch: i32) {
     unsafe {
         let p = |v: i32| v * a.dpi / 96;
-        let rd = |v: i32| if t.square { 0 } else { p(v) };
+        let rd = |v: i32| if t.square { 0 } else { p(if t.flat { (v + 1) / 2 } else { v }) };
         let [body, _, _, _, section, icon_s] = a.fonts;
         let side = p(SIDE);
         shape(mem, RECT { left: 0, top: 0, right: side, bottom: ch }, t.side, 0);
@@ -907,7 +917,7 @@ unsafe fn paint_sidebar(mem: HDC, a: &App, t: &Theme, cw: i32, ch: i32) {
                     home::fill_rounded_on(g, RECT { left: r.left, top: r.top + p(8), right: r.left + p(3), bottom: r.bottom - p(8) }, t.accent, 1.0, rd(4));
                 }
                 let sz = p(22) as f32;
-                home::icon_on(g, i, (r.left + p(20)) as f32, (r.top + r.bottom) as f32 / 2.0, sz, 1.0, 0.0, t.square.then_some(if sel { t.accent } else { t.dim }));
+                home::icon_on(g, i, (r.left + p(20)) as f32, (r.top + r.bottom) as f32 / 2.0, sz, 1.0, 0.0, (t.square || t.flat).then_some(if sel { t.accent } else { t.dim }));
                 let col = if sel { t.fg } else { mix(t.dim, t.fg, if hot { 0.85 } else { 0.55 }) };
                 labels.push((pg.title.as_str(), RECT { left: r.left + p(38), right: r.right - p(8), ..r }, body_px, col));
             }
