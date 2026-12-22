@@ -1,5 +1,7 @@
 //! topbar: pure layout, hit-testing, animation, and geometry for the Win+Shift+S snip overlay (host-tested, no Win32 calls).
 
+use crate::shotup::Expiry;
+
 /// Capture mode selected on the top pill bar.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Mode {
@@ -33,6 +35,7 @@ pub(crate) enum SelAction {
     Pin,
     Edit,
     Save,
+    Upload,
     Text,
     Copy,
     Clear,
@@ -288,6 +291,7 @@ pub(crate) fn sel_bar_layout(sel: Rect, bounds: Rect, top_bar: Rect, video: bool
         specs.push((SelAction::Pin, px(62, scale), false));
         specs.push((SelAction::Edit, px(64, scale), false));
         specs.push((SelAction::Save, px(70, scale), false));
+        specs.push((SelAction::Upload, px(78, scale), false));
         specs.push((SelAction::Text, px(64, scale), false));
         specs.push((SelAction::Copy, px(76, scale), true));
     }
@@ -335,6 +339,47 @@ pub(crate) fn sel_bar_layout(sel: Rect, bounds: Rect, top_bar: Rect, video: bool
         x = r.right + if has_sep { sep } else { gap };
     }
     SelBarLayout { bar, items, seps, above }
+}
+
+/// The upload button's dropdown: a row for each expiry, below the toolbar (above when there is no room).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct UploadMenuLayout {
+    pub menu: Rect,
+    pub items: [(Expiry, Rect); 4],
+}
+
+pub(crate) fn upload_menu_layout(anchor: Rect, bounds: Rect, scale: f32) -> UploadMenuLayout {
+    let pad = px(6, scale);
+    let gap = px(2, scale);
+    let item_h = px(32, scale);
+    let w = px(150, scale);
+    let h = pad * 2 + item_h * 4 + gap * 3;
+    let margin = px(4, scale);
+    let menu_gap = px(8, scale);
+    let max_left = (bounds.right - w - margin).max(bounds.left + margin);
+    let left = (anchor.right - w).clamp(bounds.left + margin, max_left);
+    let below = anchor.bottom + menu_gap;
+    let above = anchor.top - menu_gap - h;
+    let top = if below + h <= bounds.bottom - margin {
+        below
+    } else if above >= bounds.top + margin {
+        above
+    } else {
+        below.clamp(bounds.top + margin, (bounds.bottom - h - margin).max(bounds.top + margin))
+    };
+    let menu = Rect { left, top, right: left + w, bottom: top + h };
+    let mut items = [(Expiry::H1, Rect::default()); 4];
+    let mut y = top + pad;
+    for (i, e) in Expiry::ALL.into_iter().enumerate() {
+        let r = Rect { left: left + pad, top: y, right: left + w - pad, bottom: y + item_h };
+        items[i] = (e, r);
+        y = r.bottom + gap;
+    }
+    UploadMenuLayout { menu, items }
+}
+
+pub(crate) fn hit_upload_menu(layout: &UploadMenuLayout, pt: (i32, i32)) -> Option<Expiry> {
+    layout.items.iter().find(|(_, r)| r.contains(pt)).map(|(e, _)| *e)
 }
 
 /// Position and dynamic width of the `W × H` size tag.
@@ -393,6 +438,10 @@ pub(crate) fn top_rect(layout: &TopBarLayout, act: TopAction) -> Option<Rect> {
 
 pub(crate) fn sel_tool_rect(layout: &SelBarLayout, tool: Tool) -> Option<Rect> {
     layout.items.iter().find(|(a, _)| *a == SelAction::Tool(tool)).map(|(_, r)| *r)
+}
+
+pub(crate) fn sel_action_rect(layout: &SelBarLayout, action: SelAction) -> Option<Rect> {
+    layout.items.iter().find(|(a, _)| *a == action).map(|(_, r)| *r)
 }
 
 /// Hit-tests the 4 corners and 4 edges of `sel` within `radius` pixels.
@@ -529,14 +578,14 @@ mod tests {
         let mid = Rect { left: 200, top: 200, right: 600, bottom: 400 };
         let sb_no_undo = sel_bar_layout(mid, bounds, tb.bar, false, false, 1.0);
         let sb_with_undo = sel_bar_layout(mid, bounds, tb.bar, false, true, 1.0);
-        assert_eq!(sb_no_undo.items.len(), 10);
+        assert_eq!(sb_no_undo.items.len(), 11);
         assert!(!sb_no_undo.items.iter().any(|(a, _)| *a == SelAction::Undo));
-        assert_eq!(sb_with_undo.items.len(), 11);
+        assert_eq!(sb_with_undo.items.len(), 12);
         assert!(sb_with_undo.items.iter().any(|(a, _)| *a == SelAction::Undo));
         assert!(sb_no_undo.bar.top > mid.bottom && !sb_no_undo.above);
-        // Text sits in the actions group, between Save and Copy
+        // Upload and Text sit in the actions group, between Save and Copy
         let pos = |a: SelAction| sb_no_undo.items.iter().position(|(x, _)| *x == a).unwrap();
-        assert!(pos(SelAction::Save) < pos(SelAction::Text) && pos(SelAction::Text) < pos(SelAction::Copy));
+        assert!(pos(SelAction::Save) < pos(SelAction::Upload) && pos(SelAction::Upload) < pos(SelAction::Text) && pos(SelAction::Text) < pos(SelAction::Copy));
 
         let low = Rect { left: 10, top: 500, right: 200, bottom: 710 };
         let sb_low = sel_bar_layout(low, bounds, tb.bar, false, true, 1.0);
@@ -546,6 +595,31 @@ mod tests {
         for &(act, r) in &sb_low.items {
             assert_eq!(hit_sel_bar(&sb_low, ((r.left + r.right) / 2, (r.top + r.bottom) / 2)), Some(act));
         }
+    }
+
+    #[test]
+    fn upload_menu_attaches_to_the_button_and_keeps_to_the_screen() {
+        let bounds = Rect { left: 0, top: 0, right: 1280, bottom: 720 };
+        let tb = top_bar_layout(bounds, 1.0);
+        let sel = Rect { left: 200, top: 200, right: 600, bottom: 400 };
+        let sb = sel_bar_layout(sel, bounds, tb.bar, false, false, 1.0);
+        let anchor = sel_action_rect(&sb, SelAction::Upload).unwrap();
+        let m = upload_menu_layout(anchor, bounds, 1.0);
+        assert_eq!(m.items.map(|(e, _)| e), Expiry::ALL);
+        assert_eq!(m.menu.top, anchor.bottom + 8);
+        assert!(m.menu.left >= bounds.left);
+        for (e, r) in m.items {
+            assert_eq!(hit_upload_menu(&m, ((r.left + r.right) / 2, (r.top + r.bottom) / 2)), Some(e));
+        }
+        assert_eq!(hit_upload_menu(&m, (m.menu.left, m.menu.top)), None);
+
+        let edge = Rect { left: 1240, top: 20, right: 1270, bottom: 50 };
+        let m_edge = upload_menu_layout(edge, bounds, 1.0);
+        assert!(m_edge.menu.left >= bounds.left && m_edge.menu.right <= bounds.right - 4);
+        let low = Rect { left: 1000, top: 680, right: 1100, bottom: 712 };
+        let m_low = upload_menu_layout(low, bounds, 1.0);
+        assert_eq!(m_low.menu.bottom, low.top - 8);
+        assert!(m_low.menu.right <= bounds.right - 4);
     }
 
     #[test]

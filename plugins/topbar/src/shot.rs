@@ -82,33 +82,23 @@ pub(crate) fn folder(c: &shotcfg::Cfg) -> PathBuf {
     if c.folder.is_empty() { PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default()).join(r"Pictures\Screenshots") } else { PathBuf::from(&c.folder) }
 }
 
-/// Saves a screen bitmap to the folder, puts it on the clipboard (which then owns it) and uploads it, each as the
-/// settings say. Returns the file's path ("": not saved) when anything worked. `app`: what %window stands for.
+/// Saves a screen bitmap to the folder and puts it on the clipboard (which then owns it), each as the settings say.
+/// Returns the file's path ("": not saved) when anything worked. `app`: what %window stands for.
 pub(crate) unsafe fn save_bitmap(bmp: HBITMAP, app: &str) -> Option<String> {
     use windows_sys::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
     let mut t: SYSTEMTIME = zeroed();
     GetLocalTime(&mut t);
     let c = cfg();
-    let (ext, mime) = [("png", "image/png"), ("jpg", "image/jpeg"), ("webp", "image/webp")][opt(Opt::ShotFormat).min(2) as usize];
-    let stem = shotcfg::file_name(&c.name, [t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond], app);
-    let (disk, upload) = (opt(Opt::ShotNoFile) == 0, opt(Opt::ShotUpload) != 0);
+    let ext = ["png", "jpg", "webp"][opt(Opt::ShotFormat).min(2) as usize];
+    let disk = opt(Opt::ShotNoFile) == 0;
     let mut saved = String::new();
-    let mut sent = false;
-    if disk || upload {
-        let dir = if disk { folder(&c) } else { std::env::temp_dir() };
+    if disk {
+        let dir = folder(&c);
         let _ = std::fs::create_dir_all(&dir);
-        // a series within one second must not overwrite itself
-        let path = (1..).map(|n| dir.join(if n == 1 { format!("{stem}.{ext}") } else { format!("{stem} ({n}).{ext}") })).find(|p| !p.exists()).unwrap_or_default();
+        let stem = shotcfg::file_name(&c.name, [t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond], app);
+        let path = unique_path(&dir, &stem, ext);
         if encode(bmp, &path, ext) {
-            if upload && let Ok(bytes) = std::fs::read(&path) {
-                send(c, format!("{stem}.{ext}"), mime, bytes);
-                sent = true;
-            }
-            if disk {
-                saved = path.to_string_lossy().into_owned();
-            } else {
-                let _ = std::fs::remove_file(&path);
-            }
+            saved = path.to_string_lossy().into_owned();
         }
     }
     let mut clip = false;
@@ -120,7 +110,44 @@ pub(crate) unsafe fn save_bitmap(bmp: HBITMAP, app: &str) -> Option<String> {
     if !clip {
         DeleteObject(bmp);
     }
-    (!saved.is_empty() || clip || sent).then_some(saved)
+    (!saved.is_empty() || clip).then_some(saved)
+}
+
+/// A path in `dir` that does not exist yet: a series within one second must not overwrite itself.
+fn unique_path(dir: &std::path::Path, stem: &str, ext: &str) -> PathBuf {
+    (1..).map(|n| dir.join(if n == 1 { format!("{stem}.{ext}") } else { format!("{stem} ({n}).{ext}") })).find(|p| !p.exists()).unwrap_or_default()
+}
+
+/// Uploads a selection (`bmp` is freed) to litterbox, keeping it for `expiry`; `upload_notice` says how it went.
+pub(crate) unsafe fn upload_bitmap(bmp: HBITMAP, app: &str, expiry: shotup::Expiry) {
+    let mut t: SYSTEMTIME = zeroed();
+    GetLocalTime(&mut t);
+    let c = cfg();
+    let (ext, mime) = [("png", "image/png"), ("jpg", "image/jpeg"), ("webp", "image/webp")][opt(Opt::ShotFormat).min(2) as usize];
+    let stem = shotcfg::file_name(&c.name, [t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond], app);
+    let name = shotup::safe_name(&format!("{stem}.{ext}"));
+    let dir = std::env::temp_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let path = unique_path(&dir, &format!("winrust-upload-{}-{stem}", std::process::id()), ext);
+    let bytes = if encode(bmp, &path, ext) { std::fs::read(&path).ok() } else { None };
+    let _ = std::fs::remove_file(&path);
+    DeleteObject(bmp);
+    match bytes {
+        Some(bytes) => {
+            if BAR.load(Relaxed) != 0 {
+                PostMessageW(BAR.load(Relaxed) as HWND, SNIP, 12, 0);
+            }
+            send(expiry, name, mime, bytes);
+        }
+        None => {
+            if let Ok(mut u) = UPLOADED.lock() {
+                *u = Some(Err(t!("Не удалось подготовить скриншот", "Could not prepare the screenshot", tw: "無法準備截圖").to_string()));
+            }
+            if BAR.load(Relaxed) != 0 {
+                PostMessageW(BAR.load(Relaxed) as HWND, SNIP, 4, 0);
+            }
+        }
+    }
 }
 
 /// Puts `bmp` directly on the clipboard (`CF_BITMAP`, which takes ownership on success; frees it on failure).
@@ -186,9 +213,9 @@ unsafe fn webp(bmp: HBITMAP, path: &std::path::Path) -> bool {
 static UPLOADED: std::sync::Mutex<Option<Result<String, String>>> = std::sync::Mutex::new(None);
 
 /// Uploads with Windows' own curl.exe on its own thread; `upload_notice` says how it went.
-fn send(c: shotcfg::Cfg, name: String, mime: &'static str, bytes: Vec<u8>) {
+fn send(expiry: shotup::Expiry, name: String, mime: &'static str, bytes: Vec<u8>) {
     let run = move || {
-        let result = curl(&c, &name, mime, &bytes);
+        let result = curl(expiry, &name, mime, bytes);
         if let Ok(mut u) = UPLOADED.lock() {
             *u = Some(result);
         }
@@ -201,15 +228,15 @@ fn send(c: shotcfg::Cfg, name: String, mime: &'static str, bytes: Vec<u8>) {
     }
 }
 
-fn curl(c: &shotcfg::Cfg, name: &str, mime: &str, bytes: &[u8]) -> Result<String, String> {
-    use std::{io::Write, os::windows::process::CommandExt, process::{Command, Stdio}};
-    let (args, input) = shotcfg::upload(c, name, mime, bytes).map_err(|what| format!("topbar-shot.txt: {what}"))?;
+fn curl(expiry: shotup::Expiry, name: &str, mime: &str, input: Vec<u8>) -> Result<String, String> {
+    use std::{io::Write, process::{Command, Stdio}};
+    let args = shotup::curl_args(expiry, name, mime);
     let mut dir = [0u16; 260];
     let n = unsafe { windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW(dir.as_mut_ptr(), 260) } as usize;
     let exe = PathBuf::from(String::from_utf16_lossy(&dir[..n.min(260)])).join("curl.exe"); // not by PATH: the bar runs elevated
-    let mut child = Command::new(exe).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).creation_flags(0x0800_0000).spawn().map_err(|e| e.to_string())?;
-    let mut pipe = child.stdin.take();
-    let writer = std::thread::spawn(move || pipe.take().map(|mut p| p.write_all(&input)));
+    let mut child = Command::new(exe).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).creation_flags(NO_WINDOW).spawn().map_err(|e| e.to_string())?;
+    let pipe = child.stdin.take();
+    let writer = std::thread::spawn(move || pipe.map(|mut p| p.write_all(&input)));
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
     let _ = writer.join();
     let body = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -217,21 +244,14 @@ fn curl(c: &shotcfg::Cfg, name: &str, mime: &str, bytes: &[u8]) -> Result<String
         let err = String::from_utf8_lossy(&out.stderr);
         return Err(format!("{} {}", err.trim(), body).chars().take(200).collect());
     }
-    let link = if c.link.is_empty() { Some(body.clone()) } else { json_at(&body, &c.link) };
-    link.filter(|l| l.starts_with("http") && !l.contains(char::is_whitespace)).ok_or_else(|| body.chars().take(200).collect())
+    shotup::parse_response(&body).map_err(|body| {
+        if body.is_empty() { t!("пустой ответ сервера", "empty answer from the server", tw: "伺服器回應為空").to_string() } else { body.chars().take(200).collect() }
+    })
 }
 
-/// The string at `path` ("attachments.0.url") of a JSON answer.
-fn json_at(body: &str, path: &str) -> Option<String> {
-    use windows::{Data::Json::JsonValue, core::HSTRING};
-    let mut v = JsonValue::Parse(&HSTRING::from(body)).ok()?;
-    for key in path.split('.') {
-        v = match key.parse::<u32>() {
-            Ok(i) => windows::core::Interface::cast(&v.GetArray().ok()?.GetAt(i).ok()?).ok()?,
-            Err(_) => windows::core::Interface::cast(&v.GetObject().ok()?.GetNamedValue(&HSTRING::from(key)).ok()?).ok()?,
-        };
-    }
-    Some(v.GetString().ok()?.to_string())
+/// The upload is going; the bar says so until the link or the error comes.
+pub(crate) unsafe fn uploading_notice(bar: HWND) {
+    say(bar, t!("Загрузка скриншота…", "Uploading the screenshot…", tw: "正在上傳截圖…").to_string());
 }
 
 /// The upload is over: the address goes to the clipboard, and either way the bar says so.
