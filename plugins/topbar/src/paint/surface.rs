@@ -16,7 +16,7 @@ impl FrameBuf {
     pub(super) const EMPTY: Self = Self { dc: null_mut(), bmp: null_mut(), bits: null_mut(), w: 0, h: 0, dib: false };
 }
 
-pub(super) fn key_of(v: impl std::hash::Hash) -> u64 {
+pub(crate) fn key_of(v: impl std::hash::Hash) -> u64 {
     use std::hash::Hasher;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     v.hash(&mut h);
@@ -89,7 +89,7 @@ pub(super) unsafe fn bg_layer(wdc: HDC, cr: RECT) -> HDC {
 /// The Windows 7 style's bar background: a sleek dark surface (near-black, a faint vertical gradient, a thin light
 /// catch along the top edge and the hairline facing the windows). The bar is opaque over the desktop; this is the
 /// painted look.
-pub(super) unsafe fn aero_layer(dc: HDC, cr: RECT) {
+pub(crate) unsafe fn aero_layer(dc: HDC, cr: RECT) {
     let p = pal();
     let h = cr.bottom;
     if vert() {
@@ -125,12 +125,12 @@ pub(super) unsafe fn aero_layer(dc: HDC, cr: RECT) {
     }
 }
 
-pub(super) fn bar_fonts_key(scale: f32, ui: &str, icon: &str, icon_size: u8) -> u64 {
+pub(crate) fn bar_fonts_key(scale: f32, ui: &str, icon: &str, icon_size: u8) -> u64 {
     key_of((scale.to_bits(), ui, icon, icon_size))
 }
 
 /// The bar's four fonts, made again only when the scale, icon size or style's faces change.
-pub(super) unsafe fn bar_fonts() -> [HFONT; 4] {
+pub(crate) unsafe fn bar_fonts() -> [HFONT; 4] {
     let icon_size = i18n::style::icon_size();
     let pct = match opt(Opt::FontPct) { 0 => 100, p => p as i32 }; // text only (#240)
     // the Oxid dock sizes its text and its symbols from its own height; the other styles: fixed text, symbols by the setting
@@ -157,7 +157,7 @@ pub(super) unsafe fn bar_fonts() -> [HFONT; 4] {
 
 /// A layered window is driven either by SetLayeredWindowAttributes or by UpdateLayeredWindow; changing over takes a
 /// fresh WS_EX_LAYERED. GetLayeredWindowAttributes succeeds only in the first mode.
-pub(super) unsafe fn layer(hwnd: HWND, per_pixel: bool) {
+pub(crate) unsafe fn layer(hwnd: HWND, per_pixel: bool) {
     if (GetLayeredWindowAttributes(hwnd, null_mut(), null_mut(), null_mut()) != 0) == per_pixel {
         let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex & !(WS_EX_LAYERED as isize));
@@ -220,7 +220,7 @@ pub(crate) unsafe fn background(bits: *mut u32, w: i32, h: i32) -> Vec<u32> {
 
 /// One premultiplied pixel: the background fades to `a`, whatever was drawn over it stays solid. GDI leaves alpha 0
 /// on what it draws, so a pixel counts as drawn when its colour differs from the background's.
-pub(super) fn composite_pixel(bg: u32, fg: u32, a: u8) -> u32 {
+pub(crate) fn composite_pixel(bg: u32, fg: u32, a: u8) -> u32 {
     let (rgb, fa, a) = (fg & 0x00FF_FFFF, fg >> 24, a as u32);
     if fa == 0 {
         if rgb != bg {

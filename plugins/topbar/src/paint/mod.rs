@@ -18,12 +18,17 @@ thread_local! {
     static FRAME: Cell<surface::FrameBuf> = const { Cell::new(surface::FrameBuf::EMPTY) }; // reusable offscreen back buffer
 }
 
-pub(super) use bar::paint;
-pub(crate) use icons::app_mark;
-pub(super) use icons::{
-    CHARGING, SAVER, battery_color, battery_level, bolt, charge_bars, count_badge, fill, icon_of, mark_color, mark_colors, parse_mark_colors, set_mark_color, task_icon, text, tray_attention,
+pub(crate) use bar::paint;
+pub(crate) use icons::{
+    CHARGING, SAVER, app_mark, battery_color, bolt, fill, icon_of, mark_colors, set_mark_color,
+    task_icon, text, tray_attention,
 };
-pub(super) use logo::{navigation_px, start_logo};
-pub(crate) use surface::{back_buffer, background, bar_alpha, bar_btn_inset, bar_btn_rad, bar_compact_icon, bar_label_pad, bar_mark_gap, present};
-pub(super) use surface::{aero_layer, bar_fonts, bar_fonts_key, bg_layer, composite_pixel, key_of, layer};
-pub(super) use vertical::paint_vert;
+pub(crate) use logo::{navigation_px, start_logo};
+pub(crate) use surface::{
+    aero_layer, back_buffer, background, bar_alpha, bar_btn_inset, bar_btn_rad, bar_compact_icon,
+    bar_fonts, bar_label_pad, bar_mark_gap, key_of, layer, present,
+};
+#[cfg(test)]
+pub(crate) use icons::parse_mark_colors;
+#[cfg(test)]
+pub(crate) use surface::{bar_fonts_key, composite_pixel};

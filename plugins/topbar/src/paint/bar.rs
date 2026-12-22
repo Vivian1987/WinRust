@@ -1,9 +1,12 @@
 //! Main horizontal bar paint routine.
 
 use super::*;
+use super::icons::{battery_level, mark_color};
+use super::surface::bg_layer;
+use super::vertical::paint_vert;
 use super::surface::frame_buffer;
 
-pub(super) unsafe fn paint(hwnd: HWND) {
+pub(crate) unsafe fn paint(hwnd: HWND) {
     let _t = liquid::Span::new("bar-frame");
     let mut ps: PAINTSTRUCT = zeroed();
     let wdc = BeginPaint(hwnd, &mut ps);

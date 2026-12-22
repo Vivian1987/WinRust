@@ -4,7 +4,7 @@ use super::*;
 
 /// Fills `r` (right / bottom exclusive) in colour `c`; `rad` > 0 rounds the corners (rad = corner diameter), anti-aliased
 /// through GDI+. Plain GDI for square boxes and when GDI+ is not available.
-pub(super) unsafe fn fill(dc: HDC, r: RECT, c: u32, rad: i32) {
+pub(crate) unsafe fn fill(dc: HDC, r: RECT, c: u32, rad: i32) {
     let rad = if style().square() { 0 } else { rad };
     let (w, h) = ((r.right - r.left) as f32, (r.bottom - r.top) as f32);
     if w <= 0.0 || h <= 0.0 {
@@ -53,14 +53,14 @@ pub(super) fn charge_bars(ms: u64) -> i32 {
 
 /// The inside of the battery outlined by `b`: the level; while charging bars that fill up one by one, as on an old Nokia;
 /// plugged in but not charging (full, or held by a charge limit), the level with a bolt.
-pub(super) static CHARGING: AtomicBool = AtomicBool::new(false); // BatteryFlag 8; plugged in alone is not charging
+pub(crate) static CHARGING: AtomicBool = AtomicBool::new(false); // BatteryFlag 8; plugged in alone is not charging
 /// On while Windows' battery saver (or the "best power efficiency" power mode) is in force; read once a second with the
 /// rest of the battery state (quick::energy_saver).
-pub(super) static SAVER: AtomicBool = AtomicBool::new(false);
+pub(crate) static SAVER: AtomicBool = AtomicBool::new(false);
 
 /// The colour of the PC's battery: green while plugged in, red at 15 % or less, yellow with the power saver on, `normal`
 /// otherwise. Charging and the low warning outrank the saver, as they do on Windows.
-pub(super) fn battery_color(pct: i32, ac: bool, saver: bool, normal: u32) -> u32 {
+pub(crate) fn battery_color(pct: i32, ac: bool, saver: bool, normal: u32) -> u32 {
     if ac { GOOD } else if pct <= 15 { BAD } else if saver { WARN } else { normal }
 }
 
@@ -81,7 +81,7 @@ pub(super) unsafe fn battery_level(dc: HDC, b: RECT, pct: i32, ac: bool, col: u3
 }
 
 /// A solid charging bolt filling the height of `r`, centred; its border in the bar colour keeps it readable on the green fill.
-pub(super) unsafe fn bolt(dc: HDC, r: RECT) {
+pub(crate) unsafe fn bolt(dc: HDC, r: RECT) {
     use windows_sys::Win32::Graphics::Gdi as g;
     let (h, cx) = (r.bottom - r.top, (r.left + r.right) / 2);
     let w = h * 2 / 3;
@@ -96,11 +96,11 @@ pub(super) unsafe fn bolt(dc: HDC, r: RECT) {
     g::DeleteObject(brush);
 }
 
-pub(super) unsafe fn text(dc: HDC, s: &str, r: RECT, c: u32, flags: u32) {
+pub(crate) unsafe fn text(dc: HDC, s: &str, r: RECT, c: u32, flags: u32) {
     winrust_common::dwrite::draw_text(dc, s, r, c, flags | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
 }
 
-pub(super) unsafe fn icon_of(h: HWND) -> HICON {
+pub(crate) unsafe fn icon_of(h: HWND) -> HICON {
     for which in [1usize, 2, 0] {
         // ICON_BIG, ICON_SMALL2, ICON_SMALL
         let mut r = 0usize;
@@ -152,7 +152,7 @@ unsafe fn exe_icon_of(h: HWND) -> HICON {
 }
 
 /// Anchor the attention marker to the icon so it follows hover, press and DPI scaling.
-pub(super) unsafe fn task_icon(dc: HDC, icon: HICON, x: i32, y: i32, size: i32, attention: bool, wins: &[HWND]) {
+pub(crate) unsafe fn task_icon(dc: HDC, icon: HICON, x: i32, y: i32, size: i32, attention: bool, wins: &[HWND]) {
     if size <= 0 {
         return;
     }
@@ -170,7 +170,7 @@ pub(super) unsafe fn task_icon(dc: HDC, icon: HICON, x: i32, y: i32, size: i32, 
     }
 }
 
-pub(super) unsafe fn tray_attention(dc: HDC, ix: usize, x: i32, y: i32, size: i32) {
+pub(crate) unsafe fn tray_attention(dc: HDC, ix: usize, x: i32, y: i32, size: i32) {
     if flash_phase() && tray_flashing(ix) { attention_dot(dc, x, y, size); }
 }
 
@@ -188,11 +188,11 @@ unsafe fn attention_dot(dc: HDC, x: i32, y: i32, size: i32) {
     }
 }
 
-pub(super) fn mark_colors<T>(f: impl FnOnce(&mut HashMap<String, u32>) -> T) -> T {
+pub(crate) fn mark_colors<T>(f: impl FnOnce(&mut HashMap<String, u32>) -> T) -> T {
     MARK_COLORS.with_borrow_mut(|m| f(m.get_or_insert_with(|| parse_mark_colors(&std::fs::read_to_string(appdata_file("topbar-app-colors.txt")).unwrap_or_default()))))
 }
 
-pub(super) fn parse_mark_colors(s: &str) -> HashMap<String, u32> {
+pub(crate) fn parse_mark_colors(s: &str) -> HashMap<String, u32> {
     s.lines().filter_map(|l| { let (k, v) = l.split_once('\t')?; Some((k.to_string(), u32::from_str_radix(v.trim(), 16).ok().filter(|&c| c <= 0xFF_FF_FF)?)) }).filter(|(k, _)| !k.is_empty()).collect()
 }
 
@@ -201,7 +201,7 @@ pub(super) unsafe fn mark_color(wins: &[HWND]) -> Option<u32> {
     mark_colors(|m| m.get(&exe).copied())
 }
 
-pub(super) fn set_mark_color(exe: &str, c: Option<u32>) {
+pub(crate) fn set_mark_color(exe: &str, c: Option<u32>) {
     mark_colors(|m| {
         match c { Some(c) => _ = m.insert(exe.to_string(), c), None => _ = m.remove(exe) }
         let _ = std::fs::write(appdata_file("topbar-app-colors.txt"), m.iter().map(|(k, v)| format!("{k}\t{v:06X}\n")).collect::<String>());

@@ -2,11 +2,11 @@
 
 use super::*;
 
-pub(super) fn navigation_px(r: RECT) -> Option<i32> {
+pub(crate) fn navigation_px(r: RECT) -> Option<i32> {
     app_icon::navigation_px(opt(Opt::NavigationIconPx), display_scale(), (r.right - r.left).min(r.bottom - r.top))
 }
 
-pub(super) unsafe fn start_logo(dc: HDC, r: RECT, hover: f32, press: f32) {
+pub(crate) unsafe fn start_logo(dc: HDC, r: RECT, hover: f32, press: f32) {
     if win7() {
         win10_logo(dc, r, hover, press);
         return;
