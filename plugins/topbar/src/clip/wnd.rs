@@ -73,7 +73,7 @@ pub(super) unsafe extern "system" fn proc(hw: HWND, msg: u32, wp: WPARAM, lp: LP
             0
         }
         WM_LBUTTONDOWN => on_lbutton_down(hw, lp),
-        WM_MOUSEMOVE => on_mouse_move(hw, lp),
+        WM_MOUSEMOVE => on_mouse_move(hw, wp, lp),
         WM_LBUTTONUP => on_lbutton_up(hw),
         WM_RBUTTONDOWN => {
             DestroyWindow(hw);

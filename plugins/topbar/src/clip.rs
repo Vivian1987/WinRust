@@ -16,6 +16,7 @@ mod wnd;
 
 pub(crate) use actions::text_notice;
 pub(crate) use capture::run;
+use draw::draw_rrect;
 use self::ui::{DragKind, Handle, Mode, Rect, RectF, SelAction, SelBarLayout, Stroke, Tool, TopAction, TopBarLayout};
 use std::{
     cell::RefCell,

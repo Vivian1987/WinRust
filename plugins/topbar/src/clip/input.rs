@@ -5,6 +5,7 @@ use super::actions::*;
 use super::draw::*;
 
 pub(super) unsafe fn on_lbutton_down(hw: HWND, lp: LPARAM) -> LRESULT {
+    let pt = ((lp & 0xffff) as i16 as i32, ((lp >> 16) & 0xffff) as i16 as i32);
     let (in_top, top_hit) = ST.with_borrow(|slot| {
         slot.as_ref().map_or((false, None), |s| {
             let tb = current_top_bar(s);
@@ -105,7 +106,8 @@ pub(super) unsafe fn on_lbutton_down(hw: HWND, lp: LPARAM) -> LRESULT {
     0
 }
 
-pub(super) unsafe fn on_mouse_move(hw: HWND, lp: LPARAM) -> LRESULT {
+pub(super) unsafe fn on_mouse_move(hw: HWND, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let pt = ((lp & 0xffff) as i16 as i32, ((lp >> 16) & 0xffff) as i16 as i32);
     let mut changed = lens::enabled();
     let mut cursor = IDC_CROSS;
     ST.with_borrow_mut(|slot| {
