@@ -107,7 +107,5 @@ pub(crate) unsafe fn net_icon(dc: HDC, cx: i32, cy: i32, s: i32, f_glyph: HFONT)
 mod volume;
 mod wifi;
 
-pub(crate) use volume::{endpoint, read_volume, set_volume, toggle_mute};
-#[cfg(test)]
-pub(crate) use volume::{add_volume};
+pub(crate) use volume::{read_volume, set_volume, add_volume, toggle_mute};
 pub(crate) use wifi::{wlan_present, read_wifi, net};
