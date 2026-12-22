@@ -362,6 +362,7 @@ pub(super) fn rows_of(dir: &PathBuf) -> Option<Vec<Row>> {
             rows.push(row(name, m.as_ref()));
         }
     }
+    if desk() { let fenced = fences::fenced_names(); rows.retain(|r| !fenced.contains(&r.name) && !Path::new(&r.name).file_name().is_some_and(|n| fenced.contains(&*n.to_string_lossy()))); } // a fence hides the names it holds (public-desktop rows carry their full path)
     if !desk() { fill_known_sizes(dir, &mut rows); } // sizes found earlier this session: a tab opened again shows them at once
     sort_rows(&mut rows, SORT_COL.load(Relaxed), SORT_ASC.load(Relaxed), grouped);
     Some(rows)
