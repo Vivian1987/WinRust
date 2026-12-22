@@ -18,7 +18,7 @@ pub(super) unsafe fn cancel_fly_press(hwnd: HWND) {
     if FLY_PRESS.take().is_some() && GetCapture() == hwnd { ReleaseCapture(); }
 }
 
-pub(crate) fn fly_hint(empty: bool) -> &'static str {
+pub(super) fn fly_hint(empty: bool) -> &'static str {
     if empty {
         t!("Больше значков нет", "No more icons", ja: "これ以上アイコンはありません", pt: "Não há mais ícones", zh: "没有更多图标", es: "No hay más iconos", de: "Keine weiteren Symbole", fr: "Plus d’icônes", tr: "Başka simge yok", tw: "沒有更多圖示", uk: "Більше значків немає")
     } else {
@@ -26,13 +26,13 @@ pub(crate) fn fly_hint(empty: bool) -> &'static str {
     }
 }
 
-pub(crate) fn fly_cols(count: usize) -> usize {
+pub(super) fn fly_cols(count: usize) -> usize {
     count.clamp(1, 6)
 }
 
 /// The flyout width for `cols` icon columns: the grid's own width, but at least three cells so a one-icon flyout is
 /// not a sliver (#677). The footer hint wraps inside whatever width this gives instead of dictating it.
-pub(crate) fn fly_width(cols: usize, cell: i32, pad: i32) -> i32 {
+fn fly_width(cols: usize, cell: i32, pad: i32) -> i32 {
     cell * cols.max(3) as i32 + 2 * pad
 }
 
@@ -54,7 +54,7 @@ pub(crate) fn fly_px(v: i32) -> i32 {
     ((v as f32 * FLY_SCALE.get()) as i32).max(1)
 }
 
-pub(crate) fn fly_size() -> (usize, i32, i32) {
+pub(super) fn fly_size() -> (usize, i32, i32) {
     let width = barmon::width() - sc(16) - if vert() { bar_h() } else { 0 };
     fit_fly(over_idx().len(), width, unsafe { pop_room() }, display_scale())
 }
@@ -99,7 +99,7 @@ fn measure_fly(count: usize) -> (usize, i32, i32) {
 }
 
 /// Screen position of the tray overflow for its current size.
-pub(crate) unsafe fn fly_pos(fw: i32, fh: i32) -> (i32, i32) {
+unsafe fn fly_pos(fw: i32, fh: i32) -> (i32, i32) {
     let (ml, mw, mt, mh) = (crate::barmon::left(), crate::barmon::width(), crate::barmon::top(), crate::barmon::height());
     let (bx, bw) = bar_x_w();
     let cx = bx + layout(if vert() { axis_len() } else { bw }).apps.0 + sc(12); // above the chevron
@@ -156,7 +156,7 @@ pub(crate) unsafe fn fly_toggle() {
     SetForegroundWindow(w); // Escape dismisses the panel while it has focus
 }
 
-pub(crate) unsafe fn hide_tray_flyout(window: HWND) {
+pub(super) unsafe fn hide_tray_flyout(window: HWND) {
     cancel_fly_press(window);
     tray::hover::leave(window);
     FHOT.set(-1);
@@ -226,14 +226,14 @@ pub(crate) unsafe fn choose_shown() {
 }
 
 /// How far the tray flyout still is from its place at opening progress `e` (0..1): it rises toward the bar's far side.
-pub(crate) unsafe fn tf_slide(e: f32) -> i32 {
+pub(super) unsafe fn tf_slide(e: f32) -> i32 {
     let d = ((1.0 - e) * sc(14) as f32) as i32;
     if at_top() { -d } else { d }
 }
 
 /// Opening progress 0..1 of the tray flyout, eased, and of its icon `n` (each one starts 25 ms after the previous).
 /// With Windows' animation effects off the flyout is there at once.
-pub(crate) unsafe fn tf_progress(n: i32) -> f32 {
+pub(super) unsafe fn tf_progress(n: i32) -> f32 {
     if !winrust_common::motion::enabled() {
         return 1.0;
     }
