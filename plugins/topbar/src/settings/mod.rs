@@ -112,7 +112,6 @@ mod wnd;
 mod tests;
 
 use dialogs::*;
-use draw::*;
 use draw::paint; // ours, not the bar's of the same name
 use field::*;
 use nav::*;

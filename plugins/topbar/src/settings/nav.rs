@@ -20,9 +20,7 @@ pub(super) unsafe fn autoscroll(h: HWND, on: bool, x: i32, y: i32) {
     }
 }
 
-/// Puts every setting of section `s` back to what a fresh install shows there. The saved looks of section 1 go
-/// with it (the reset asks twice).
-
+/// The next row the keyboard can stand on after `from`, downwards or upwards; stays put at the ends.
 pub(super) fn step(live: &[bool], from: Option<usize>, down: bool) -> Option<usize> {
     let mut i = from;
     loop {

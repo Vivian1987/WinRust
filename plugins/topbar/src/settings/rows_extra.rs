@@ -195,5 +195,5 @@ pub(super) unsafe fn reset_rows() -> Vec<Row> {
             relook(true);
         })
     },
-],
+]
 }

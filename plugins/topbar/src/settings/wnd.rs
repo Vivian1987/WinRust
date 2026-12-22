@@ -33,8 +33,6 @@ pub(crate) unsafe fn bar_settings() {
     SetForegroundWindow(h);
 }
 
-/// Title bar and border in the style's colours (Windows 11; older Windows keeps its own), as in rust-settings.
-
 unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let (x, y) = ((lp & 0xFFFF) as i16 as i32, (lp >> 16 & 0xFFFF) as i16 as i32);
     match msg {
