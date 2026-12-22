@@ -1,7 +1,6 @@
-use crate::*;
 use super::*;
 use super::layout::*;
-use super::monitors::real_bar;
+use super::layout::clock_w;
 
 #[test]
 fn strip_at_the_monitors_edge() {
