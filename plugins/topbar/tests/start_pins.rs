@@ -1,4 +1,4 @@
-#[path = "../src/start_pins.rs"]
+#[path = "../src/start_pins/mod.rs"]
 mod start_pins;
 
 use start_pins::{DropAction, PinLayout, StartItem, classify_drop, reorder_index};
