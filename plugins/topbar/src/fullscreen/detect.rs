@@ -27,7 +27,7 @@ unsafe fn front_of_another_program(w: HWND, fg: HWND) -> Option<u64> {
 
 /// True when the foreground window covers whole the monitor of the bar (game, F11 video, presentation).
 /// A maximized window does not: the bar's reserved strip keeps it below the bar.
-pub(super) unsafe fn fullscreen_now(bar: HWND) -> bool {
+pub(crate) unsafe fn fullscreen_now(bar: HWND) -> bool {
     fullscreen_monitors(bar).iter().any(|&m| m == crate::barmon::rect())
 }
 
@@ -202,7 +202,7 @@ unsafe fn window_covers_monitor(w: HWND, monitor: RECT, style: u32, zoomed: bool
 
 /// A framed maximized window overhangs the monitor (#88). A windowed game can also place its
 /// title bar above the screen, but in that case the client area itself covers the monitor.
-pub(super) fn covers_monitor(outer: RECT, monitor: RECT, caption: bool, zoomed: bool, client: impl FnOnce() -> Option<RECT>) -> bool {
+pub(crate) fn covers_monitor(outer: RECT, monitor: RECT, caption: bool, zoomed: bool, client: impl FnOnce() -> Option<RECT>) -> bool {
     let covers = |r: RECT| r.left <= monitor.left && r.top <= monitor.top && r.right >= monitor.right && r.bottom >= monitor.bottom;
     if !covers(outer) || (caption && zoomed) {
         return false;

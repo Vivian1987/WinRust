@@ -1,13 +1,13 @@
 use super::*;
 
 use super::detect::{fullscreen_now, fs_settled};
-pub(super) unsafe fn tray_in_use() -> bool {
+pub(crate) unsafe fn tray_in_use() -> bool {
     IsWindowVisible(TRAYFLY.get()) != 0 || IsWindowVisible(FindWindowW(wide("#32768").as_ptr(), null())) != 0
 }
 
 /// A window in the way of a bar at `bar` ([left, top, right, bottom]). Our file manager and the desktop share a class
 /// and the desktop is as big as the screen, so those count only maximized.
-pub(super) fn in_the_way(class: &str, zoomed: bool, win: [i32; 4], bar: [i32; 4]) -> bool {
+pub(crate) fn in_the_way(class: &str, zoomed: bool, win: [i32; 4], bar: [i32; 4]) -> bool {
     if matches!(class, "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "WinRustClip") {
         return false;
     }
@@ -41,7 +41,7 @@ pub(super) unsafe fn bar_area() -> [i32; 4] {
 }
 
 // Start is an explicit request to see the bar, even during the fullscreen settling delay.
-pub(super) fn hide_for_fullscreen(fullscreen: bool, start_open: bool) -> bool {
+pub(crate) fn hide_for_fullscreen(fullscreen: bool, start_open: bool) -> bool {
     fullscreen && !start_open
 }
 
@@ -60,7 +60,7 @@ fn a_pointer_rounded_to_the_far_edge_is_still_on_the_screen() {
     assert!(!on_primary(-1, 300, 1365, 768));
 }
 
-pub(super) unsafe fn fs_update(hwnd: HWND) {
+pub(crate) unsafe fn fs_update(hwnd: HWND) {
     update_remote_fg(GetForegroundWindow());
     second::update(hwnd);
     let fs = hide_for_fullscreen(fs_settled(fullscreen_now(hwnd)), fly::is_open(fly::Kind::Start));
@@ -156,7 +156,7 @@ pub(super) unsafe fn dock_covered() -> bool {
 }
 
 /// A bar that should be on screen but is hidden or off its edge (a late display change at boot) is put back (#287).
-pub(super) unsafe fn keep_in_place(hwnd: HWND) {
+pub(crate) unsafe fn keep_in_place(hwnd: HWND) {
     let mut r: RECT = zeroed();
     GetWindowRect(hwnd, &mut r);
     // A content-fit bar has to take its new width even while it is slid away: with auto-hide "always" the bar is off
