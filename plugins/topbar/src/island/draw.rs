@@ -1,0 +1,222 @@
+//! topbar: Dynamic Island frame rendering.
+
+use super::*;
+
+/// Draws the island into a 32-bit top-down DIB and hands it to the layered window.
+pub(super) unsafe fn render(hwnd: HWND, m: Option<&crate::quick::Media>) {
+    let (lw, lh, alpha, phase, hot, timer_end) = ST.with_borrow(|s| (s.w, s.h, s.alpha, s.phase, s.hot, s.timer_end));
+    let hud = ST.with_borrow(|s| s.hud.as_ref().map(|h| (h.glyph, h.text.clone(), h.level)));
+    let (w, h) = (sc(lw.round() as i32).max(2), sc(lh.round() as i32).max(2));
+    let sx = crate::barmon::left() + (crate::barmon::width() - w) / 2;
+    let sy = top_y();
+
+    let screen = GetDC(null_mut());
+    let dc = CreateCompatibleDC(screen);
+    let mut bi: BITMAPINFO = zeroed();
+    bi.bmiHeader = BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB, ..zeroed() };
+    let mut bits: *mut std::ffi::c_void = null_mut();
+    let bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+    if bmp.is_null() || bits.is_null() {
+        DeleteDC(dc);
+        ReleaseDC(null_mut(), screen);
+        return;
+    }
+    let old = SelectObject(dc, bmp);
+    let px = std::slice::from_raw_parts_mut(bits as *mut u32, (w * h) as usize);
+
+    // 1. the mask: the pill (or the notch, its top corners square under the screen edge) in white, anti-aliased
+    px.fill(0);
+    let radius = (h as f32).min(sc(if notch() { 40 } else { 52 }) as f32); // corner diameter: a capsule while small, soft corners when open
+    pill_mask(dc, w, h, radius, notch());
+    let mask: Vec<u8> = px.iter().map(|p| (p >> 8 & 0xFF) as u8).collect(); // green channel = coverage
+
+    // 2. the content: black in the macOS style (the island is, whatever the dock's glass), else the bar's colours
+    let p = pal();
+    let (bg, line, white, dim, accent) = if crate::mac() { (rgb(6, 6, 8), rgb(46, 46, 50), rgb(255, 255, 255), rgb(152, 152, 160), p.accent) } else { (p.bg, p.line, p.text, p.dim, p.accent) };
+    // the line at rest is a neutral grey, seen on a light and on a dark screen alike; it turns into the pill as it grows
+    let grown = ((lh - NUB.1) / (COMPACT.1 - NUB.1)).clamp(0.0, 1.0);
+    let (bg, line) = (mix(mix(bg, white, 0.5), bg, grown), mix(mix(bg, white, 0.5), line, grown));
+    let wash = |k: f32| mix(bg, white, k);
+    let dib = |c: u32| (c & 255) << 16 | (c & 0xFF00) | (c >> 16 & 255); // COLORREF -> DIB pixel
+    px.fill(dib(line));
+    let inset = sc(1).max(1) as f32;
+    let (iy, ih) = if notch() { (0.0, h as f32 - inset) } else { (inset, h as f32 - 2.0 * inset) };
+    gp_rounded(dc, inset, iy, w as f32 - 2.0 * inset, ih, (radius - 2.0 * inset).max(1.0), notch(), 0xFF00_0000 | dib(bg));
+    SetBkMode(dc, TRANSPARENT as i32);
+    let fonts = island_fonts();
+    let top_pad = if notch() { sc(NOTCH_EXTRA as i32) } else { 0 };
+    let mid = top_pad + (h - top_pad) / 2;
+    let (time, _) = clock_texts();
+    let timer = timer_end != 0;
+    let left_ms = timer_end.saturating_sub(now()) as i64 + 999;
+    if lh > (COMPACT.1 + EXPANDED_IDLE.1) / 2.0 {
+        // open
+        let y = |v: i32| top_pad + sc(v);
+        let btns = buttons(w, h, m.is_some(), timer, DATE_W.get());
+        let muted = VOL.get().1;
+        // what the button under the pointer does, in the place of the second line
+        let label: Option<String> = match hot {
+            Some(Btn::Seek) => m.filter(|m| m.len > 0).map(|m| format!("{} / {}", mmss(pos_now(m)), mmss(m.len))),
+            Some(Btn::Mute) => Some(if muted { t!("Включить звук", "Unmute", tw: "取消靜音", zh: "取消静音", uk: "Увімкнути звук") } else { t!("Выключить звук", "Mute", tw: "靜音", zh: "静音", uk: "Вимкнути звук") }.to_string()),
+            Some(Btn::Output) => Some(OUTPUT_NAME.with_borrow(|n| if n.is_empty() { t!("Устройство звука", "Sound output", tw: "音效輸出", zh: "声音输出", uk: "Пристрій виведення звуку").to_string() } else { n.clone() })),
+            Some(Btn::Shot) => Some(t!("Снимок экрана", "Screenshot", tw: "截圖", zh: "截图", uk: "Знімок екрана").to_string()),
+            Some(Btn::Timer) if timer => Some(t!("+5 мин, правый клик — стоп", "+5 min, right click stops", tw: "+5 分鐘，按右鍵停止", zh: "增加 5 分钟，右键停止", uk: "+5 хв, права кнопка — стоп").to_string()),
+            Some(Btn::Timer) => Some(t!("Таймер: 5 мин", "Timer: 5 min", tw: "計時器：5 分鐘", zh: "计时 5 分钟", uk: "Таймер: 5 хв").to_string()),
+            _ => None,
+        };
+        match m {
+            Some(m) => {
+                // top row: a tile in the accent's tint, title over artist, the equalizer while it plays
+                let art = RECT { left: sc(14), top: y(12), right: sc(50), bottom: y(48) };
+                round_fill(dc, art, mix(bg, accent, 0.28), sc(18) as f32);
+                SelectObject(dc, fonts.art);
+                text(dc, G_NOTE, art, accent, DT_CENTER);
+                let right = w - sc(if m.playing { 44 } else { 16 });
+                SelectObject(dc, fonts.title);
+                let title = if m.title.is_empty() { t!("Без названия", "Untitled", ja: "タイトルなし", pt: "Sem título", zh: "无标题", es: "Sin título", de: "Ohne Titel", fr: "Sans titre", tr: "Başlıksız", tw: "未命名", uk: "Без назви") } else { &m.title };
+                text(dc, title, RECT { left: sc(60), top: y(12), right, bottom: y(31) }, white, DT_LEFT);
+                SelectObject(dc, fonts.small);
+                text(dc, label.as_deref().unwrap_or(&m.artist), RECT { left: sc(60), top: y(31), right, bottom: y(47) }, dim, DT_LEFT);
+                if m.playing {
+                    equalizer(dc, w - sc(36), y(30), phase, accent);
+                }
+            }
+            None => {
+                // nothing playing: a big clock beside the buttons
+                let end = btns.iter().filter(|(_, b)| *b != Btn::Date).map(|(r, _)| r.left).min().unwrap_or(w) - sc(6);
+                SelectObject(dc, fonts.big);
+                text(dc, &time, RECT { left: sc(16), top: y(8), right: end, bottom: y(42) }, white, DT_LEFT);
+                // under them: the date and today's next reminder, the battery at the right
+                let cy = h - sc(19);
+                SelectObject(dc, fonts.small);
+                match label {
+                    Some(l) => text(dc, &l, RECT { left: sc(17), top: cy - sc(10), right: w - sc(16), bottom: cy + sc(10) }, dim, DT_LEFT),
+                    None => {
+                        let (pct, ac) = BAT.get();
+                        let line2 = match next_reminder() {
+                            Some(r) => format!("{}   {r}", long_date()),
+                            None => long_date(),
+                        };
+                        let right = w - sc(if pct >= 0 { 92 } else { 16 });
+                        DATE_W.set(text_size(dc, fonts.small, &line2).0.min(right - sc(17)));
+                        // the date opens the month: under the pointer it lights up like a button
+                        let date_hot = hot == Some(Btn::Date);
+                        if let Some((r, _)) = btns.iter().find(|(_, b)| *b == Btn::Date).filter(|_| date_hot && has_controls(h)) {
+                            round_fill(dc, *r, wash(0.16), (r.bottom - r.top) as f32);
+                        }
+                        text(dc, &line2, RECT { left: sc(17), top: cy - sc(10), right, bottom: cy + sc(10) }, if date_hot { white } else { dim }, DT_LEFT);
+                        if pct >= 0 {
+                            let bat_c = if ac { rgb(48, 209, 88) } else if pct <= 15 { rgb(255, 69, 58) } else { dim };
+                            battery(dc, RECT { left: w - sc(100), top: cy - sc(10), right: w - sc(16), bottom: cy + sc(10) }, pct, ac, bat_c, dim, &fonts);
+                        }
+                    }
+                }
+            }
+        }
+        if has_controls(h) {
+            for (r, b) in &btns {
+                let d = (r.bottom - r.top) as f32;
+                let is_hot = hot == Some(*b);
+                SelectObject(dc, fonts.glyph);
+                match b {
+                    Btn::Date => {} // drawn with the date line above
+                    Btn::Seek => {
+                        let Some(m) = m.filter(|m| m.len > 0) else { continue };
+                        let (cy, th) = ((r.top + r.bottom) / 2, sc(if is_hot { 5 } else { 3 }).max(2));
+                        let bar = RECT { left: r.left, top: cy - th / 2, right: r.right, bottom: cy - th / 2 + th };
+                        round_fill(dc, bar, wash(0.18), th as f32);
+                        let x = r.left + ((r.right - r.left) as i64 * pos_now(m) / m.len) as i32;
+                        round_fill(dc, RECT { right: x.max(r.left + th), ..bar }, if is_hot { accent } else { wash(0.85) }, th as f32);
+                    }
+                    Btn::Play => {
+                        round_fill(dc, *r, if is_hot { mix(accent, white, 0.15) } else { accent }, d);
+                        text(dc, if m.is_some_and(|m| m.playing) { "\u{E769}" } else { "\u{E768}" }, *r, on_accent(), DT_CENTER);
+                    }
+                    Btn::Prev | Btn::Next => {
+                        if is_hot {
+                            round_fill(dc, *r, wash(0.16), d);
+                        }
+                        text(dc, if *b == Btn::Prev { "\u{E892}" } else { "\u{E893}" }, *r, white, DT_CENTER);
+                    }
+                    Btn::Timer if timer => {
+                        round_fill(dc, *r, mix(bg, accent, if is_hot { 0.6 } else { 0.45 }), d);
+                        SelectObject(dc, fonts.semi);
+                        text(dc, &mmss(left_ms), *r, white, DT_CENTER);
+                    }
+                    _ => {
+                        let lit = *b == Btn::Mute && muted;
+                        round_fill(dc, *r, if lit { mix(bg, accent, if is_hot { 0.6 } else { 0.45 }) } else { wash(if is_hot { 0.22 } else { 0.11 }) }, d);
+                        let g = match b {
+                            Btn::Mute if muted => G_MUTE,
+                            Btn::Mute => "\u{E767}",
+                            Btn::Output => G_OUTPUT,
+                            Btn::Shot => G_SHOT,
+                            _ => G_TIMER,
+                        };
+                        text(dc, g, *r, white, DT_CENTER);
+                    }
+                }
+            }
+        }
+    } else if h > sc(16) {
+        if let Some((glyph, line1, level)) = hud {
+            // a change: its icon, then a level or a line of text
+            SelectObject(dc, fonts.glyph);
+            text(dc, glyph, RECT { left: sc(9), top: top_pad, right: sc(33), bottom: h }, white, DT_CENTER);
+            if level >= 0 {
+                let (x0, x1, th) = (sc(38), w - sc(48), sc(4).max(2));
+                let bar = RECT { left: x0, top: mid - th / 2, right: x1, bottom: mid - th / 2 + th };
+                round_fill(dc, bar, wash(0.2), th as f32);
+                if level > 0 {
+                    round_fill(dc, RECT { right: (x0 + (x1 - x0) * level.min(100) / 100).max(x0 + th), ..bar }, white, th as f32);
+                }
+                SelectObject(dc, fonts.small);
+                text(dc, &format!("{level}%"), RECT { left: w - sc(46), top: top_pad, right: w - sc(12), bottom: h }, dim, DT_RIGHT);
+            } else {
+                SelectObject(dc, fonts.semi);
+                text(dc, &line1, RECT { left: sc(38), top: top_pad, right: w - sc(14), bottom: h }, white, DT_LEFT);
+            }
+        } else if timer {
+            SelectObject(dc, fonts.glyph);
+            text(dc, G_TIMER, RECT { left: sc(8), top: top_pad, right: sc(32), bottom: h }, accent, DT_CENTER);
+            SelectObject(dc, fonts.semi);
+            text(dc, &mmss(left_ms), RECT { left: sc(30), top: top_pad, right: w - sc(10), bottom: h }, white, DT_CENTER);
+        } else if let Some(m) = m.filter(|m| m.playing) {
+            // the clock pill with music: the equalizer on the left, the title on the right
+            equalizer(dc, sc(12), mid, phase, accent);
+            SelectObject(dc, fonts.small);
+            text(dc, &m.title, RECT { left: sc(38), top: top_pad, right: w - sc(12), bottom: h }, white, DT_LEFT);
+        } else if stats() && lw > (COMPACT.0 + COMPACT_STATS.0) / 2.0 {
+            // the clock, then the processor, the memory and the network
+            SelectObject(dc, fonts.semi);
+            text(dc, &time, RECT { left: sc(14), top: top_pad, right: sc(70), bottom: h }, white, DT_LEFT);
+            SelectObject(dc, fonts.small);
+            text(dc, &crate::widgets::island_stats(), RECT { left: sc(70), top: top_pad, right: w - sc(14), bottom: h }, dim, DT_RIGHT);
+        } else {
+            SelectObject(dc, fonts.semi);
+            text(dc, &time, RECT { left: 0, top: top_pad, right: w, bottom: h }, white, DT_CENTER);
+        }
+    }
+
+    // 3. coverage -> premultiplied alpha; GDI left alpha 0 everywhere, so it is set from the mask alone
+    // the bar's transparency too; not in the macOS style, whose island is solid whatever the dock is made of
+    let see = if crate::mac() { 100 } else { i18n::style::bar_opacity().max(40) }; // a see-through bar must not make the island vanish
+    let a_all = (alpha.clamp(0.0, 1.0) * 255.0 * see as f32 / 100.0) as u32;
+    for (p, &c) in px.iter_mut().zip(mask.iter()) {
+        let a = c as u32 * a_all / 255;
+        let (r, g, b) = ((*p >> 16 & 255) * a / 255, (*p >> 8 & 255) * a / 255, (*p & 255) * a / 255);
+        *p = a << 24 | r << 16 | g << 8 | b;
+    }
+
+    let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
+    let (dst, size, src) = (POINT { x: sx, y: sy }, SIZE { cx: w, cy: h }, POINT { x: 0, y: 0 });
+    UpdateLayeredWindow(hwnd, screen, &dst, &size, dc, &src, 0, &blend, ULW_ALPHA);
+    if !ST.with_borrow(|s| s.shown) {
+        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        ST.with_borrow_mut(|s| s.shown = true);
+    }
+    SelectObject(dc, old);
+    DeleteObject(bmp);
+    DeleteDC(dc);
+    ReleaseDC(null_mut(), screen);
+}
