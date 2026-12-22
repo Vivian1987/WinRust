@@ -60,7 +60,7 @@ pub(super) fn open_field(mode: FieldMode, text: String) {
     COPIED.set(None);
 }
 
-pub(super) fn rename_look(k: usize, s: &str) -> Result<(), String> {
+fn rename_look(k: usize, s: &str) -> Result<(), String> {
     let name = clean_name(s);
     if name.is_empty() {
         return Err(t!("Имя не может быть пустым", "The name cannot be empty", ja: "名前は空にできません", pt: "O nome não pode ficar vazio", zh: "名称不能为空", tw: "名稱不可為空白", uk: "Ім'я не може бути порожнім").to_string());
@@ -93,7 +93,7 @@ pub(super) fn rename_look(k: usize, s: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn import_code(s: &str) -> Result<(), String> {
+fn import_code(s: &str) -> Result<(), String> {
     let Some(mut th) = i18n::style::Theme::from_share_code(s) else {
         return Err(t!("Это не код вида WinRust", "This is not a WinRust look code", ja: "WinRust の外観コードではありません", pt: "Este não é um código de aparência do WinRust", zh: "这不是 WinRust 外观代码", tw: "這不是 WinRust 外觀代碼", uk: "Це не код вигляду WinRust").to_string());
     };
@@ -106,15 +106,15 @@ pub(super) fn import_code(s: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn prev_boundary(s: &str, i: usize) -> usize {
+fn prev_boundary(s: &str, i: usize) -> usize {
     s[..i].char_indices().next_back().map_or(0, |(j, _)| j)
 }
 
-pub(super) fn next_boundary(s: &str, i: usize) -> usize {
+fn next_boundary(s: &str, i: usize) -> usize {
     s[i..].chars().next().map_or(s.len(), |c| i + c.len_utf8())
 }
 
-pub(super) fn field_insert(fl: &mut Field, s: &str) {
+fn field_insert(fl: &mut Field, s: &str) {
     if fl.all {
         fl.text.clear();
         fl.caret = 0;
@@ -131,7 +131,7 @@ pub(super) fn field_insert(fl: &mut Field, s: &str) {
     fl.error.clear();
 }
 
-pub(super) unsafe fn field_edit(h: HWND, f: impl FnOnce(&mut Field)) {
+unsafe fn field_edit(h: HWND, f: impl FnOnce(&mut Field)) {
     FIELD.with(|cell| {
         if let Some(fl) = cell.borrow_mut().as_mut() {
             f(fl);
@@ -141,7 +141,7 @@ pub(super) unsafe fn field_edit(h: HWND, f: impl FnOnce(&mut Field)) {
     InvalidateRect(h, null(), 0);
 }
 
-pub(super) unsafe fn field_commit(h: HWND) {
+unsafe fn field_commit(h: HWND) {
     let Some(fl) = FIELD.with(|f| f.borrow().clone()) else { return };
     let res = match fl.mode {
         FieldMode::Import => import_code(&fl.text),

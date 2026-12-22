@@ -11,7 +11,6 @@ pub(super) struct RowFonts {
     pub gs: HFONT,
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) unsafe fn paint_rows(
     dc: HDC,
     rs: &[Row],
@@ -55,7 +54,7 @@ pub(super) unsafe fn paint_rows(
             continue;
         }
         if let Kind::MenuList = r.kind {
-            paint_menu_list(dc, rc, cl, crt, i, f_menu, f_small, f_gs, &mut hits, hov);
+            paint_menu_list(dc, rc, cl, crt, i, f_menu, f_small, f_gs, hits, hov);
             continue;
         }
         // Reverse hit testing gives the choice chips priority over their enclosing row.

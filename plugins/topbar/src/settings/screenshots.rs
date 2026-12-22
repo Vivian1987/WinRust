@@ -13,12 +13,12 @@ pub(super) fn snip_toggle_label(snip: i18n::shortcuts::Shortcut, shot: i18n::sho
 
 
 /// The settings window while it waits for a new screenshot hotkey (0: it does not).
-pub(super) static RECORD_SLOT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-pub(super) static RECORD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static RECORD_SLOT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static RECORD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 thread_local! {
     /// Conflict message from the last rejected screenshot shortcut recording.
-    pub(super) static SHOT_CONFLICT: RefCell<Option<String>> = const { RefCell::new(None) };
+    static SHOT_CONFLICT: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 /// Rejects a screenshot shortcut assignment if it collides with another active shortcut.
