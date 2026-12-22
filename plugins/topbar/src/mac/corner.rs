@@ -126,7 +126,7 @@ pub(crate) unsafe fn covered(bar: HWND) -> bool {
 
 /// The topmost window that reaches under the dock is an app that fills the screen (maximized and set to, or snapped
 /// to a side): what shows around the dock is the app, not the desktop.
-pub(crate) unsafe fn app_under(bar: HWND) -> bool {
+unsafe fn app_under(bar: HWND) -> bool {
     use windows_sys::Win32::Graphics::Dwm::DwmGetWindowAttribute;
     let (ml, mw, mt, mh) = (crate::barmon::left(), crate::barmon::width(), crate::barmon::top(), crate::barmon::height());
     let (sw, sh) = (ml + mw, mt + mh);
