@@ -114,7 +114,6 @@ pub(crate) struct TIcon {
     pub(crate) overflow_key: String, // stable per-icon key for the order inside the chevron
     pub(crate) key: String, // owner exe file name, lower-case: what the "keep on the bar" choice is stored under
 }
-pub(crate) const WM_COPYDATA: u32 = 0x4A;
 #[repr(C)]
 pub(crate) struct Cds {
     pub(crate) dw: usize,
