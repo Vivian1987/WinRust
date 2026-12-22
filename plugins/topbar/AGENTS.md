@@ -10,6 +10,11 @@ The taskbar replacement. `main.rs` holds types, shared state, the window procedu
 | `app_icon.rs` | The app-icon size rule, kept free of Windows calls so it can be tested on any host. |
 | `appmenu.rs` | the right click menu of a button and moving the bar between monitors. |
 | `apps.rs` | programs, shortcuts, package ids and their icons. |
+| `bar_click.rs` | Win+X menu tables and primary bar click dispatch. |
+| `bar_input.rs` | mouse, wheel, button drag, and capture handlers for the main bar window. |
+| `bar_proc.rs` | main bar window procedure (`wndproc`). |
+| `bar_state.rs` | core bar constants, option table, and shared thread-local/atomic state. |
+| `bar_timer.rs` | `WM_TIMER` dispatch for the main bar window. |
 | `buttons.rs` | the window list, the buttons, their order, layout and hit testing. |
 | `clip.rs` | Win+Shift+S: interactive snip overlay (Region/Window/Full), inline annotations (Pen/Box/Arrow/Blur), Pin, Edit, Save, Copy. Win+Shift+R opens it on Video: the selection is recorded by `rec.rs`. `topbar --clip [video]` opens it without a bar. |
 | `clip/ui.rs` | Pure layout, hit-testing, and geometry for the snip overlay (host-tested). |
@@ -38,6 +43,7 @@ The taskbar replacement. `main.rs` holds types, shared state, the window procedu
 | `island.rs` | the Dynamic Island, a pill (or a notch hanging from the top edge) in the middle of the top of the primary scre |
 | `lang.rs` | the keyboard layout button |
 | `launch.rs` | starting our other programs and media keys. |
+| `layout_state.rs` | layout structs, drag/slide state, shell hook helpers, and attention blink state. |
 | `link.rs` | Which network icon the bar shows: the connection in use, not just any adapter that happens to be connected. Pu |
 | `notif.rs` | The notifications under the calendar (#126): Windows keeps them, UserNotificationListener reads and dismisses |
 | `options.rs` | the settings files and use counters. |
@@ -63,6 +69,7 @@ The taskbar replacement. `main.rs` holds types, shared state, the window procedu
 | `snap.rs` | snapping, sticking and tiling windows. |
 | `snip.rs` | which capture hotkey the bar takes for itself |
 | `start_pins.rs` | Start menu Pinned Start Apps and Pinned Groups: pure data model, persistence, and drop-zone math (tested on the host). |
+| `startup.rs` | process startup, CLI modes (`--restore`, `--shot`, `--clip`, `--preview`), and main message loop. |
 | `status.rs` | volume, battery, network and other status readings |
 | `switcher.rs` | the Alt+Tab grid. |
 | `taskbar.rs` | hiding the stock Windows taskbar and bringing it back. |
