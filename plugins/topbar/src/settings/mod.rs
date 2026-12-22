@@ -113,8 +113,10 @@ mod tests;
 
 use dialogs::*;
 use draw::*;
+use draw::paint; // ours, not the bar's of the same name
 use field::*;
 use nav::*;
+use nav::{activate, frame, hit}; // ours, not the bar's of the same name
 use reset::*;
 use rows::*;
 use screenshots::*;

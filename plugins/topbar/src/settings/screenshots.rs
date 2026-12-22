@@ -211,5 +211,3 @@ pub(super) unsafe fn shot_rows() -> Vec<Row> {
     v.push(toggle(t!("Загружать каждый снимок", "Upload every screenshot", ja: "撮影のたびにアップロード", pt: "Enviar cada captura", zh: "每次截图后上传", tw: "每次截圖後上傳", uk: "Завантажувати кожен знімок"), !on(Opt::ShotUpload), || flip(Opt::ShotUpload)).hint(url));
     v
 }
-
-/// The rows of section `s`, with what each one does.

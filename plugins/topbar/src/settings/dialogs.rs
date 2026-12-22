@@ -117,5 +117,3 @@ pub(super) unsafe fn import_looks() {
         relook(false);
     }
 }
-
-/// The next row the keyboard can stand on after `from`, downwards or upwards; stays put at the ends.

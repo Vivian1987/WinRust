@@ -11,11 +11,11 @@ pub(super) enum FieldMode {
 /// The one text box open in the settings window, drawn in its row (no pop-up window).
 #[derive(Clone)]
 pub(super) struct Field {
-    mode: FieldMode,
-    text: String,
-    caret: usize, // byte offset
-    all: bool,    // the whole text is selected: typing replaces it
-    error: String,
+    pub(super) mode: FieldMode,
+    pub(super) text: String,
+    pub(super) caret: usize, // byte offset
+    pub(super) all: bool,    // the whole text is selected: typing replaces it
+    pub(super) error: String,
 }
 
 thread_local! {

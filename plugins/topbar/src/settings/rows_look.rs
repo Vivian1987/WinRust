@@ -3,7 +3,7 @@
 use super::*;
 
 pub(super) unsafe fn theme_rows() -> Vec<Row> {
-    use i18n::style::{self as st, ALL, PALS, Theme};
+    use i18n::style::{self as st, ALL, PALS};
     let mut v = vec![head(t!("Тема", "Theme", ja: "テーマ", pt: "Tema", zh: "主题", es: "Tema", de: "Design", fr: "Thème", tr: "Tema", tw: "佈景主題", ko: "테마", uk: "Тема"))];
     if st::custom_colors().is_some() && !st::following_windows() {
         v.push(Row::new(t!("Цвета вашего вида остаются при смене темы", "Your look's colors stay on when you switch the theme", ja: "テーマを切り替えても外観の色はそのままです", pt: "As cores da sua aparência continuam ao trocar o tema", zh: "切换主题时，外观的颜色保持不变", tw: "切換佈景主題時，外觀的色彩會維持不變", uk: "Кольори вашого вигляду залишаються під час зміни теми"), Kind::Note, |_| {}));
