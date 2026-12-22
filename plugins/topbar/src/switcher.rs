@@ -174,6 +174,19 @@ fn handoff<T>(target: Option<T>, activate: impl FnOnce(T), hide: impl FnOnce()) 
     hide();
 }
 
+/// Task View without Explorer: the Alt+Tab grid, opened or closed by the bar's button and by Win+Tab.
+pub(super) unsafe fn toggle_task_grid() {
+    if IsWindowVisible(SWWND.get()) != 0 {
+        SWITCHING.store(false, Relaxed);
+        alt_done(true);
+    } else {
+        SWITCHING.store(true, Relaxed);
+        alt_tab(false);
+        // no Alt to release here, so an outside click has to close it (#863)
+        SetTimer(SWWND.get(), SW_OUTSIDE_TIMER, 30, None);
+    }
+}
+
 pub(super) unsafe fn alt_done(cancel: bool) {
     let sw = SWWND.get();
     KillTimer(sw, SW_CLIP_TIMER);

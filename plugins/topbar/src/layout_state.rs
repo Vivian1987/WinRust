@@ -72,7 +72,7 @@ impl Layout {
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum DragButton { Pin(Vec<u16>), Window(isize) }
-pub(crate) struct ButtonDrag { pub(crate) button: DragButton, pub(crate) new_instance: bool, pub(crate) start_x: i32, pub(crate) start_y: i32, pub(crate) moved: bool, pub(crate) grab: i32, pub(crate) cur_x: i32 } // grab: where on the button it was taken
+pub(crate) struct ButtonDrag { pub(crate) button: DragButton, pub(crate) press: TogglePress, pub(crate) new_instance: bool, pub(crate) start_x: i32, pub(crate) start_y: i32, pub(crate) moved: bool, pub(crate) grab: i32, pub(crate) cur_x: i32 } // grab: where on the button it was taken
 thread_local! { pub(crate) static BUTTON_DRAG: RefCell<Option<ButtonDrag>> = const { RefCell::new(None) }; }
 thread_local! { pub(crate) static TRAY_DRAG: RefCell<Option<String>> = const { RefCell::new(None) }; } // the tray icon held down
 

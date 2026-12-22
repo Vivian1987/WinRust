@@ -192,6 +192,11 @@ fn wheel_zoom_factor(delta: i16) -> f64 {
     1.15_f64.powf(delta as f64 / 120.0)
 }
 
+/// The wheel stops at the fitted size (or 100 % for a small picture): below it the picture just shrank away (#1511).
+fn zoomed(z: f64, k: f64, fit: f64) -> f64 {
+    (z * k).clamp(fit.min(1.0).min(z), 32.0)
+}
+
 /// Fast nearest-neighbour sampler into `out` (top-down BGRA) used as an instant preview when the source
 /// rectangle exceeds GDI's 32,767 px `COLORONCOLOR` limit before the background WIC copy arrives.
 fn nearest_sample(src: &[u8], sw: i32, rx: i32, ry: i32, rw: i32, rh: i32, dw: i32, dh: i32, out: &mut Vec<u8>) {
@@ -474,7 +479,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 APP.with_borrow_mut(|a| {
                     a.immediate_hq = false;
                     if let (Some(i), Some((z, x, y))) = (&a.img, view(a, cw, ch)) {
-                        let z2 = (z * k).clamp(0.02, 32.0);
+                        let z2 = zoomed(z, k, (cw / i.w as f64).min(ch / i.h as f64));
                         // keep the image point under the cursor where it is
                         let (u, v) = ((p.x as f64 - x) / z, (p.y as f64 - y) / z);
                         a.off = (p.x as f64 - u * z2 - (cw - i.w as f64 * z2) / 2.0, p.y as f64 - v * z2 - (ch - i.h as f64 * z2) / 2.0);
@@ -798,6 +803,13 @@ mod tests {
             DeleteObject(bmp as _);
             DeleteDC(mem);
         }
+    }
+
+    #[test]
+    fn wheel_zoom_stops_at_the_fitted_size() {
+        assert_eq!(super::zoomed(0.5, 0.5, 0.4), 0.4);
+        assert_eq!(super::zoomed(1.0, 0.5, 3.0), 1.0);
+        assert_eq!(super::zoomed(8.0, 10.0, 0.4), 32.0);
     }
 
     #[test]

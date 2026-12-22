@@ -3,7 +3,9 @@
 
 use super::*;
 
-pub(crate) unsafe fn click(h: i32, left: bool, mid: bool) {
+pub(crate) unsafe fn click(h: i32, left: bool, mid: bool) { click_after_press(h, left, mid, None); }
+
+pub(crate) unsafe fn click_after_press(h: i32, left: bool, mid: bool, press: Option<TogglePress>) {
     liquid::note(&format!("click {h} left {left}"));
     match h {
         // the wide pill is a search field itself: typing goes into it, the results open over it (#228)
@@ -37,17 +39,7 @@ pub(crate) unsafe fn click(h: i32, left: bool, mid: bool) {
         TASKVIEW if left && !find_other("Shell_TrayWnd").is_null() => keys(&[VK_LWIN, VK_TAB]),
         // right click: the virtual desktops (#367). Windows' own shortcuts for them need Explorer, like Win+Tab above
         TASKVIEW if !left && !mid && !find_other("Shell_TrayWnd").is_null() => desktops_menu(tip_cx(&bar_layout(BAR.load(Relaxed) as HWND), TASKVIEW)),
-        TASKVIEW if left => {
-            if IsWindowVisible(SWWND.get()) != 0 {
-                SWITCHING.store(false, Relaxed);
-                alt_done(true);
-            } else {
-                SWITCHING.store(true, Relaxed);
-                alt_tab(false);
-                // no Alt to release here, so an outside click has to close it (#863)
-                SetTimer(SWWND.get(), SW_OUTSIDE_TIMER, 30, None);
-            }
-        }
+        TASKVIEW if left => toggle_task_grid(),
         // left: the language picker; right: straight to the next one (Win+Space is explorer's, gone under rs-shell)
         LANG if left => lang_menu(BAR.load(Relaxed) as HWND),
         LANG => next_lang(BAR.load(Relaxed) as HWND, false),
@@ -158,6 +150,7 @@ pub(crate) unsafe fn click(h: i32, left: bool, mid: bool) {
                 }
                 (Some(&w), true) => {
                     // like the Windows taskbar: the active app's button minimizes it, a minimized one restores, any other raises
+                    if press.is_some_and(|p| p.repeats(w as usize)) { return; }
                     let fg = GetForegroundWindow();
                     if wins.contains(&fg) && IsIconic(fg) == 0 {
                         note_minimize(fg);

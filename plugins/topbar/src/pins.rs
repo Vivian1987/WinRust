@@ -23,6 +23,16 @@ fn order_rank(order: &[String], key: &(String, String), file: &str) -> usize {
     order.iter().position(|l| l.eq_ignore_ascii_case(file)).unwrap_or(usize::MAX)
 }
 
+/// One entry per app: the pin folder can hold a second shortcut for the same target ("discord (2).lnk" next to
+/// "discord.lnk"), and each would otherwise become its own button. The first one (the order decides) stays.
+fn unique_by_key<T>(v: &mut Vec<T>, key_of: impl Fn(&T) -> (String, String)) {
+    let mut seen = std::collections::HashSet::new();
+    v.retain(|x| {
+        let k = key_of(x);
+        k.0.is_empty() || seen.insert(k) // no target and no app id: nothing says two such pins are one app
+    });
+}
+
 /// The bar runs elevated and the folders under %APPDATA% are the user's to change: it deletes there only when no part
 /// of the path below %APPDATA% is a junction or a symlink.
 fn real_dir(dir: &std::path::Path) -> bool {
@@ -120,9 +130,11 @@ pub(super) unsafe fn load_pins() {
         }
     }
     files.sort_by_key(|f| std::cmp::Reverse(lnk_uses(f))); // most used first (stable: ties stay alphabetical)
+    // Windows' pin folder can keep two shortcuts of one app ("discord.lnk" and "discord (2).lnk"): one button, not two
+    let key_of = |f: &PathBuf| pin_key(&wide(&f.to_string_lossy()));
+    unique_by_key(&mut files, key_of);
     // the Windows taskbar's own order (#90) and the pins that have no file in the folder (#93)
     let fav = taskband_links();
-    let key_of = |f: &PathBuf| pin_key(&wide(&f.to_string_lossy()));
     let mut keys: Vec<_> = files.iter().map(key_of).collect();
     for (k, f) in &fav {
         if !keys.contains(k) {
@@ -395,7 +407,8 @@ pub(super) unsafe fn drop_files(hwnd: HWND, h: i32, files: Vec<String>) {
 
 #[cfg(test)]
 mod tests {
-    use super::order_rank;
+    use super::{order_rank, unique_by_key};
+    use std::path::PathBuf;
 
     #[test]
     fn a_renamed_shortcut_keeps_its_place() {
@@ -406,5 +419,23 @@ mod tests {
         assert_eq!(order_rank(&order, &(r"c:\apps\oc.exe".into(), String::new()), "OpenCode.lnk"), 1);
         // unlisted pins go after the listed ones
         assert_eq!(order_rank(&order, &(r"c:\apps\x.exe".into(), String::new()), "x.lnk"), usize::MAX);
+    }
+
+    #[test]
+    fn a_second_shortcut_for_one_app_is_dropped() {
+        // this machine's TaskBar folder had discord.lnk and discord (2).lnk for one exe; pins.log listed it twice
+        let mut files = vec![PathBuf::from(r"C:\p\discord.lnk"), PathBuf::from(r"C:\p\discord (2).lnk"), PathBuf::from(r"C:\p\chrome.lnk")];
+        unique_by_key(&mut files, |f| {
+            let n = f.file_name().unwrap().to_string_lossy();
+            (n.trim_end_matches(" (2).lnk").trim_end_matches(".lnk").to_string(), String::new())
+        });
+        assert_eq!(files, [PathBuf::from(r"C:\p\discord.lnk"), PathBuf::from(r"C:\p\chrome.lnk")], "the first (most used) one stays");
+    }
+
+    #[test]
+    fn pins_without_a_key_are_all_kept() {
+        let mut files = vec![1, 2];
+        unique_by_key(&mut files, |_| (String::new(), String::new()));
+        assert_eq!(files, [1, 2]);
     }
 }

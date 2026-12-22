@@ -755,6 +755,7 @@ unsafe fn panel(hwnd: HWND, kind: fly::Kind) {
 }
 
 unsafe fn press_button(hwnd: HWND, i: i32, msg: u32, wp: WPARAM) {
+    let press = TogglePress::begin(hwnd, i);
     match i {
         CLOCK if msg == WM_LBUTTONDOWN => panel(hwnd, fly::Kind::Cal),
         CHEV if msg == WM_LBUTTONDOWN => choose(hwnd),
@@ -789,7 +790,7 @@ unsafe fn press_button(hwnd: HWND, i: i32, msg: u32, wp: WPARAM) {
                         }
                     }
                 }
-                WM_LBUTTONDOWN => click(i, true, false),
+                WM_LBUTTONDOWN => click_after_press(i, true, false, Some(press)),
                 WM_MBUTTONDOWN => click(i, false, true),
                 _ => {}
             }
@@ -896,6 +897,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             InvalidateRect(hwnd, null(), 0);
         }
         WM_RBUTTONDOWN => {
+            TogglePress::cancel();
             right_click(hwnd, x);
             InvalidateRect(hwnd, null(), 0);
         }

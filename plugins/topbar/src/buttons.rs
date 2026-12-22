@@ -690,7 +690,7 @@ mod seen_tests {
     #[test]
     fn a_press_only_becomes_a_drag_after_leaving_its_button() {
         use super::{ButtonDrag, DragButton::Window, sc};
-        let mut d = ButtonDrag { button: Window(1), new_instance: false, start_x: 0, start_y: 0, moved: false, grab: 0, cur_x: 0 };
+        let mut d = ButtonDrag { button: Window(1), press: Default::default(), new_instance: false, start_x: 0, start_y: 0, moved: false, grab: 0, cur_x: 0 };
         assert!(d.track(sc(6), 0, || Some(Window(1))).is_none()); // click with horizontal jitter (#1423)
         assert!(d.track(0, sc(6), || Some(Window(1))).is_none());
         assert!(d.track(sc(8), 0, || Some(Window(2))).is_some());

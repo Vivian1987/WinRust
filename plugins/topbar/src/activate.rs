@@ -23,6 +23,31 @@ pub(super) unsafe fn force_fg_restore_async(hw: HWND) {
     winrust_common::fg::force_restore_async(hw);
 }
 
+// The bar is one HWND for many buttons. Use the pressed slot and its final window, not the cursor distance.
+#[derive(Clone, Copy, Default)]
+pub(super) struct TogglePress { button: (usize, i32), down: u32, previous: usize }
+
+thread_local! { static LAST_TOGGLE: Cell<Option<(TogglePress, usize)>> = const { Cell::new(None) }; }
+
+impl TogglePress {
+    pub(super) unsafe fn begin(bar: HWND, slot: i32) -> Self {
+        Self::at((bar as usize, slot), GetMessageTime() as u32, GetDoubleClickTime())
+    }
+
+    fn at(button: (usize, i32), down: u32, interval: u32) -> Self {
+        // Only a completed single-window action below rearms the sequence. A drag, Shift+click or group breaks it.
+        let previous = LAST_TOGGLE.take().filter(|(p, _)| p.button == button && down.wrapping_sub(p.down) <= interval);
+        Self { button, down, previous: previous.map_or(0, |(_, w)| w) }
+    }
+
+    pub(super) fn repeats(self, window: usize) -> bool {
+        LAST_TOGGLE.set(Some((self, window)));
+        self.previous == window
+    }
+
+    pub(super) fn cancel() { LAST_TOGGLE.take(); }
+}
+
 /// Records that `w` is being minimized from a maximized state, so `bring` returns it maximized.
 pub(super) unsafe fn note_minimize(w: HWND) {
     let mut v = WAS_MAX.lock().unwrap_or_else(|e| e.into_inner());
@@ -372,6 +397,23 @@ pub(super) unsafe fn open(path: &[u16]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_toggle_pairs_button_downs_not_releases() {
+        let press = |slot, down| TogglePress::at((1, slot), down, 500);
+        assert!(!press(1, 0).repeats(11));    // released at 20
+        assert!(press(1, 80).repeats(11));    // even if held until 650
+        assert!(!press(1, 700).repeats(11));  // released at 1_180
+        assert!(!press(1, 1_400).repeats(11)); // released at 1_420: the downs were 700 ms apart
+        assert!(press(1, 1_460).repeats(11));
+        assert!(press(1, 1_520).repeats(11)); // third click of the burst
+        assert!(!press(2, 1_550).repeats(22));
+        assert!(!press(1, 1_580).repeats(11));
+        assert!(!press(1, 1_590).repeats(33)); // same slot, different window
+        let _shift_or_drag = press(1, 1_600);   // no window toggle was dispatched
+        assert!(!press(1, 1_610).repeats(33));
+        assert!(!TogglePress::at((2, 1), 1_620, 500).repeats(33)); // another monitor's bar
+    }
 
     #[test]
     fn only_packaged_ids_go_to_the_activation_manager() {
