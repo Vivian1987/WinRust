@@ -53,3 +53,4 @@ parts of Windows. Each program is its own exe; none of them links to another. Th
 - Add text the user sees: `t!`/`tf!` (see `common/AGENTS.md`).
 - Add a configurable shortcut: `docs/agents/shortcuts.md`.
 - Add a plugin: the checklist in the root `AGENTS.md`.
+- Module size and layout rules: `docs/adr/0001-module-size-and-structure.md`.

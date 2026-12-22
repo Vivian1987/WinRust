@@ -63,7 +63,8 @@ Full build: `scripts\build-all.ps1`. Adding a plugin: `docs/agents/build-and-tes
 
 ## Code shape
 
-- A large program is `main.rs` (types, shared state, entry point) plus modules by feature that start with `use super::*;`.
+- Follow `docs/adr/0001-module-size-and-structure.md` (ADR-0001): keep new and refactored Rust source files at or below 300 lines (excluding `#[cfg(test)]`, static/generated data tables, and necessary cohesive tables or FFI/Win32 glue), and group multi-file features into submodules rather than flat files in `src/`.
+- A large program is `main.rs` (types, shared state, entry point) plus modules by feature (using `use super::*;` or `use crate::*;` in nested submodules).
   Put a new function in the module of its feature, not in `main.rs`. State used by one module lives in that module.
 - A long `match` arm of a window procedure or painter becomes its own function (`handlers.rs`, `pages.rs`).
 - Keep logic that needs no Windows call in small pure modules with tests (see `plugins/topbar/src/pinmatch.rs`, `fit.rs`).
