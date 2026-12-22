@@ -1,28 +1,6 @@
 //! Snipping overlay window enumeration, monitor lookup, and overlay session runner.
 
 use super::*;
-use super::ui::{DragKind, Handle, Mode, Rect, RectF, SelAction, SelBarLayout, Stroke, Tool, TopAction, TopBarLayout};
-use std::{
-    mem::{size_of, zeroed},
-    ptr::{null, null_mut},
-    sync::atomic::Ordering::Relaxed,
-    time::Instant,
-};
-use windows_sys::Win32::{
-    Foundation::*,
-    Graphics::{
-        Dwm::{DwmFlush, DwmGetWindowAttribute},
-        Gdi::*,
-        GdiPlus::{
-            FillModeAlternate, GdipAddPathArc, GdipClosePathFigure, GdipCreateFromHDC, GdipCreatePath, GdipCreatePen1, GdipCreateSolidFill, GdipDeleteBrush, GdipDeleteGraphics, GdipDeletePath,
-            GdipDeletePen, GdipDrawLine, GdipDrawPath, GdipFillEllipse, GdipFillPath, GdipSetPenEndCap, GdipSetPenStartCap, GdipSetPixelOffsetMode, GdipSetSmoothingMode, GpBrush, GpGraphics,
-            GpPath, GpPen, GpSolidFill, LineCapRound, PixelOffsetModeHalf, SmoothingModeAntiAlias, UnitPixel,
-        },
-    },
-    System::LibraryLoader::GetModuleHandleW,
-    UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-};
-use winrust_common::style::{icon_face, on_accent, pal, rgb, ui_face};
 use super::wnd::proc;
 
 /// Enumerates visible, non-cloaked top-level windows: their bounds in overlay-local coordinates and their handles.
@@ -114,9 +92,9 @@ pub(crate) unsafe fn run(video: bool) {
     let primary = Rect { left: -vx, top: -vy, right: -vx + GetSystemMetrics(SM_CXSCREEN), bottom: -vy + GetSystemMetrics(SM_CYSCREEN) }.clamp_to(bounds);
     let (windows, handles) = collect_windows(vx, vy, bounds);
     let top_bar = ui::top_bar_layout(primary, scale);
-    let f_ui = CreateFontW(-((13.0 * scale).round() as i32), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, super::wide(ui_face()).as_ptr());
-    let f_ico = CreateFontW(-((15.0 * scale).round() as i32), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, super::wide(icon_face()).as_ptr());
-    let f_dim = CreateFontW(-((12.0 * scale).round() as i32), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, super::wide(ui_face()).as_ptr());
+    let f_ui = CreateFontW(-((13.0 * scale).round() as i32), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, crate::wide(ui_face()).as_ptr());
+    let f_ico = CreateFontW(-((15.0 * scale).round() as i32), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, crate::wide(icon_face()).as_ptr());
+    let f_dim = CreateFontW(-((12.0 * scale).round() as i32), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, crate::wide(ui_face()).as_ptr());
 
     ST.set(Some(St {
         orig,
@@ -152,13 +130,13 @@ pub(crate) unsafe fn run(video: bool) {
         sel_pressed: false,
         sel_press_anim: None,
         cursor: IDC_CROSS,
-        app: super::window_name(GetForegroundWindow()),
+        app: crate::window_name(GetForegroundWindow()),
         f_ui,
         f_ico,
         f_dim,
     }));
 
-    let (cls, hi) = (super::wide("WinRustClip"), GetModuleHandleW(null()));
+    let (cls, hi) = (crate::wide("WinRustClip"), GetModuleHandleW(null()));
     let mut wc: WNDCLASSW = zeroed();
     wc.lpfnWndProc = Some(proc);
     wc.hInstance = hi;
@@ -167,7 +145,7 @@ pub(crate) unsafe fn run(video: bool) {
     RegisterClassW(&wc); // 0 when it exists already (a second clip): fine
     let hw = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, cls.as_ptr(), null(), WS_POPUP | WS_VISIBLE, vx, vy, w, h, null_mut(), null_mut(), hi, null());
     if !hw.is_null() {
-        super::force_fg(hw);
+        crate::force_fg(hw);
         SetTimer(hw, ANIM_TIMER, ANIM_TICK_MS, None);
         let mut m: MSG = zeroed();
         while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
@@ -183,7 +161,7 @@ pub(crate) unsafe fn run(video: bool) {
     DeleteObject(dim_sel);
     if let Some((r, win)) = ST.take().and_then(|s| s.film) {
         if win != 0 {
-            super::force_fg(win as HWND);
+            crate::force_fg(win as HWND);
         }
         DwmFlush(); // the overlay is really gone: the first picture is the desktop again
         crate::rec::start((r.left, r.top, r.right, r.bottom), sound_on());

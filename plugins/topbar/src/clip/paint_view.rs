@@ -1,28 +1,6 @@
 //! Snipping overlay WM_PAINT compositor.
 
 use super::*;
-use super::ui::{DragKind, Handle, Mode, Rect, RectF, SelAction, SelBarLayout, Stroke, Tool, TopAction, TopBarLayout};
-use std::{
-    mem::{size_of, zeroed},
-    ptr::{null, null_mut},
-    sync::atomic::Ordering::Relaxed,
-    time::Instant,
-};
-use windows_sys::Win32::{
-    Foundation::*,
-    Graphics::{
-        Dwm::{DwmFlush, DwmGetWindowAttribute},
-        Gdi::*,
-        GdiPlus::{
-            FillModeAlternate, GdipAddPathArc, GdipClosePathFigure, GdipCreateFromHDC, GdipCreatePath, GdipCreatePen1, GdipCreateSolidFill, GdipDeleteBrush, GdipDeleteGraphics, GdipDeletePath,
-            GdipDeletePen, GdipDrawLine, GdipDrawPath, GdipFillEllipse, GdipFillPath, GdipSetPenEndCap, GdipSetPenStartCap, GdipSetPixelOffsetMode, GdipSetSmoothingMode, GpBrush, GpGraphics,
-            GpPath, GpPen, GpSolidFill, LineCapRound, PixelOffsetModeHalf, SmoothingModeAntiAlias, UnitPixel,
-        },
-    },
-    System::LibraryLoader::GetModuleHandleW,
-    UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-};
-use winrust_common::style::{icon_face, on_accent, pal, rgb, ui_face};
 use super::draw::*;
 
 pub(super) unsafe fn paint(hw: HWND) {
@@ -78,7 +56,7 @@ pub(super) unsafe fn paint(hw: HWND) {
                 SetBkMode(hdc, TRANSPARENT as i32);
                 SetTextColor(hdc, pal.text);
                 let old_f = SelectObject(hdc, s.f_dim);
-                let txt = super::wide(&format!("{} \u{00D7} {}", r.w(), r.h()));
+                let txt = crate::wide(&format!("{} \u{00D7} {}", r.w(), r.h()));
                 let mut tr = to_win_rect(chip);
                 DrawTextW(hdc, txt.as_ptr(), -1, &mut tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
                 SelectObject(hdc, old_f);

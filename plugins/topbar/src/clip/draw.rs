@@ -1,28 +1,6 @@
 //! Snipping overlay drawing primitives, selection chrome, stroke rendering, and bar layouts.
 
 use super::*;
-use super::ui::{DragKind, Handle, Mode, Rect, RectF, SelAction, SelBarLayout, Stroke, Tool, TopAction, TopBarLayout};
-use std::{
-    mem::{size_of, zeroed},
-    ptr::{null, null_mut},
-    sync::atomic::Ordering::Relaxed,
-    time::Instant,
-};
-use windows_sys::Win32::{
-    Foundation::*,
-    Graphics::{
-        Dwm::{DwmFlush, DwmGetWindowAttribute},
-        Gdi::*,
-        GdiPlus::{
-            FillModeAlternate, GdipAddPathArc, GdipClosePathFigure, GdipCreateFromHDC, GdipCreatePath, GdipCreatePen1, GdipCreateSolidFill, GdipDeleteBrush, GdipDeleteGraphics, GdipDeletePath,
-            GdipDeletePen, GdipDrawLine, GdipDrawPath, GdipFillEllipse, GdipFillPath, GdipSetPenEndCap, GdipSetPenStartCap, GdipSetPixelOffsetMode, GdipSetSmoothingMode, GpBrush, GpGraphics,
-            GpPath, GpPen, GpSolidFill, LineCapRound, PixelOffsetModeHalf, SmoothingModeAntiAlias, UnitPixel,
-        },
-    },
-    System::LibraryLoader::GetModuleHandleW,
-    UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-};
-use winrust_common::style::{icon_face, on_accent, pal, rgb, ui_face};
 
 pub(super) unsafe fn draw_rrect_f(dc: HDC, r: RectF, fill_col: u32, border_col: Option<u32>, rad: f32) {
     let (w, h) = (r.w(), r.h());
@@ -94,14 +72,14 @@ pub(super) unsafe fn draw_btn(dc: HDC, r: Rect, glyph: &str, label: &str, f_ico:
     }
     SetBkMode(dc, TRANSPARENT as i32);
     SetTextColor(dc, st.fg);
-    let wg = super::wide(glyph);
+    let wg = crate::wide(glyph);
     if label.is_empty() {
         let old = SelectObject(dc, f_ico);
         let mut tr = RECT { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
         DrawTextW(dc, wg.as_ptr(), -1, &mut tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         SelectObject(dc, old);
     } else {
-        let wl = super::wide(label);
+        let wl = crate::wide(label);
         let gap = (5.0 * scale).round() as i32;
         let pad = (6.0 * scale).round() as i32;
         let mut gs: SIZE = zeroed();

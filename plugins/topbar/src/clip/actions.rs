@@ -1,28 +1,6 @@
 //! Snipping overlay capture completion, video recording, mode switching, and selection actions.
 
 use super::*;
-use super::ui::{DragKind, Handle, Mode, Rect, RectF, SelAction, SelBarLayout, Stroke, Tool, TopAction, TopBarLayout};
-use std::{
-    mem::{size_of, zeroed},
-    ptr::{null, null_mut},
-    sync::atomic::Ordering::Relaxed,
-    time::Instant,
-};
-use windows_sys::Win32::{
-    Foundation::*,
-    Graphics::{
-        Dwm::{DwmFlush, DwmGetWindowAttribute},
-        Gdi::*,
-        GdiPlus::{
-            FillModeAlternate, GdipAddPathArc, GdipClosePathFigure, GdipCreateFromHDC, GdipCreatePath, GdipCreatePen1, GdipCreateSolidFill, GdipDeleteBrush, GdipDeleteGraphics, GdipDeletePath,
-            GdipDeletePen, GdipDrawLine, GdipDrawPath, GdipFillEllipse, GdipFillPath, GdipSetPenEndCap, GdipSetPenStartCap, GdipSetPixelOffsetMode, GdipSetSmoothingMode, GpBrush, GpGraphics,
-            GpPath, GpPen, GpSolidFill, LineCapRound, PixelOffsetModeHalf, SmoothingModeAntiAlias, UnitPixel,
-        },
-    },
-    System::LibraryLoader::GetModuleHandleW,
-    UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-};
-use winrust_common::style::{icon_face, on_accent, pal, rgb, ui_face};
 use super::draw::draw_stroke;
 
 /// Composites `orig` + all recorded annotations into a cropped `HBITMAP` for the selection.
@@ -91,26 +69,26 @@ pub(super) unsafe fn complete(hw: HWND, kind: CompleteKind) {
     DestroyWindow(hw); // dismiss the dimmed overlay immediately before disk I/O or editor launch
     match kind {
         CompleteKind::Copy => {
-            if super::copy_bitmap(piece) {
+            if crate::copy_bitmap(piece) {
                 if let Ok(mut d) = DONE.lock() {
                     *d = Some(String::new());
                 }
-                PostMessageW(super::BAR.load(Relaxed) as HWND, super::SNIP, 2, 0);
+                PostMessageW(crate::BAR.load(Relaxed) as HWND, crate::SNIP, 2, 0);
             }
         }
         CompleteKind::Save => {
-            if let Some(path) = super::save_bitmap(piece, &app) {
+            if let Some(path) = crate::save_bitmap(piece, &app) {
                 if let Ok(mut d) = DONE.lock() {
                     *d = Some(path);
                 }
-                PostMessageW(super::BAR.load(Relaxed) as HWND, super::SNIP, 2, 0);
+                PostMessageW(crate::BAR.load(Relaxed) as HWND, crate::SNIP, 2, 0);
             }
         }
         CompleteKind::Edit => {
-            if let Some(path) = super::save_bitmap(piece, &app)
+            if let Some(path) = crate::save_bitmap(piece, &app)
                 && !path.is_empty()
             {
-                super::open_editor(std::path::Path::new(&path));
+                crate::open_editor(std::path::Path::new(&path));
             }
         }
         CompleteKind::Pin => {
@@ -234,7 +212,7 @@ pub(super) unsafe fn handle_sel_action(hw: HWND, act: SelAction) {
             InvalidateRect(hw, null(), 0);
         }
         SelAction::Sound => {
-            super::set_opt(super::Opt::RecNoSound, sound_on() as u32);
+            crate::set_opt(crate::Opt::RecNoSound, sound_on() as u32);
             InvalidateRect(hw, null(), 0);
         }
         SelAction::Record => record(hw),
@@ -246,7 +224,7 @@ pub(super) unsafe fn handle_sel_action(hw: HWND, act: SelAction) {
             let pixels = ST.with_borrow(|slot| slot.as_ref().and_then(|s| unsafe { selection_pixels(s) }));
             DestroyWindow(hw);
             if let Some((px, w, h)) = pixels {
-                text::start(super::BAR.load(Relaxed) as HWND, w, h, px);
+                text::start(crate::BAR.load(Relaxed) as HWND, w, h, px);
             }
         }
     }
