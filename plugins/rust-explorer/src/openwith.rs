@@ -145,7 +145,7 @@ pub(super) unsafe fn run_other(h: HWND, file: &Path) {
     }
 }
 
-unsafe fn native_program(h: HWND, label: &str) -> Option<std::path::PathBuf> {
+pub(super) unsafe fn native_program(h: HWND, label: &str) -> Option<std::path::PathBuf> {
     let dialog = CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
     let (name, spec) = (HSTRING::from(label), HSTRING::from("*.exe"));
     let _ = dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: PCWSTR(spec.as_ptr()) }]);

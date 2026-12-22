@@ -26,3 +26,11 @@
 125 ICON "../../assets/icons/explorer/c5.ico"
 126 ICON "../../assets/icons/explorer/c6.ico"
 127 ICON "../../assets/icons/explorer/c7.ico"
+
+901 DIALOGEX 0,0,420,310
+STYLE 0x80C808C0
+EXSTYLE 0x00000001
+CAPTION "WinRust"
+FONT 10,"Segoe UI"
+BEGIN
+END

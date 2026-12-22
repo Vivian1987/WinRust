@@ -1008,12 +1008,35 @@ fn wait_menu_event(done_ev: windows_sys::Win32::Foundation::HANDLE, ready: &std:
                     return false;
                 }
             }
-            let _ = PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+            // Let Windows observe a full queue check while the worker owns the popup.
+            // A send-only peek leaves queued input marked as hung after five seconds.
+            let _ = PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_NOREMOVE);
         }
     }
 }
 
 pub fn show(h: *mut c_void, paths: &[PathBuf], extra: &[(u32, &str)], at: Option<windows_sys::Win32::Foundation::POINT>, undoable: bool) -> Result<MenuChoice> {
+    show_impl(h, paths, extra, at, undoable, None)
+}
+
+#[path = "first_layer.rs"]
+mod first_layer;
+pub(crate) use first_layer::{QuickState,settings as menu_settings};
+use first_layer::*;
+
+pub fn show_quick(h: *mut c_void, paths: &[PathBuf], extra: &[(u32, &str)], at: Option<windows_sys::Win32::Foundation::POINT>) -> (Result<MenuChoice>, QuickState) {
+    let shared = std::sync::Arc::new(std::sync::Mutex::new(QuickState::default()));
+    let mut result = show_impl(h, paths, extra, at, true, Some(shared.clone()));
+    let mut state = std::mem::take(&mut *shared.lock().unwrap());
+    if result.is_err() && !state.built {
+        let (id, shares) = super::menus::quick_menu(h, paths, extra, at, |m| unsafe { state.build(HMENU::default(), HMENU(m),kind(paths)) });
+        state.shares = shares;
+        result = Ok(if id == 0 { MenuChoice::Dismissed } else { MenuChoice::Custom(id) });
+    }
+    (result, state)
+}
+
+fn show_impl(h: *mut c_void, paths: &[PathBuf], extra: &[(u32, &str)], at: Option<windows_sys::Win32::Foundation::POINT>, undoable: bool, quick: Option<std::sync::Arc<std::sync::Mutex<QuickState>>>) -> Result<MenuChoice> {
     use std::sync::{Arc, atomic::{AtomicBool, Ordering::Relaxed}, mpsc};
     use windows_sys::Win32::System::Threading::{CreateEventW, SetEvent};
     if SHELL_MENU_BUSY.swap(true, Relaxed) { return Ok(MenuChoice::Dismissed); }
@@ -1102,24 +1125,34 @@ pub fn show(h: *mut c_void, paths: &[PathBuf], extra: &[(u32, &str)], at: Option
 
             strip_system_zip(menu);
             if extra_owned.iter().any(|&(id, _)| id == super::MENU_PIN) { hide_shell_pins(&cm, menu); }
-            if !extra_owned.is_empty() {
+            if quick.is_none() && !extra_owned.is_empty() {
                 let _ = InsertMenuW(menu, 0, MF_BYPOSITION | MF_SEPARATOR, 0, PCWSTR::null());
                 for (id, text) in extra_owned.iter().rev() {
                     let t: Vec<u16> = text.encode_utf16().chain([0]).collect();
                     let _ = InsertMenuW(menu, 0, MF_BYPOSITION | MF_STRING, *id as usize, PCWSTR(t.as_ptr()));
                 }
             }
-            if themed { popup.apply_shell_theme(); }
+            if themed && quick.is_none() { popup.apply_shell_theme(); }
             let msg = if super::menu::themed_shell_active() { cm.cast::<IContextMenu3>().ok().map(MenuMessages::Themed) } else { None };
             let _guard = MenuMessagesGuard::set(msg.or_else(|| cm.cast::<IContextMenu2>().ok().map(MenuMessages::Native)));
 
             ready_w.store(true, Relaxed);
             let _ = SetForegroundWindow(host);
-            let id = TrackPopupMenuEx(menu, TPM_RETURNCMD.0 | TPM_RIGHTBUTTON.0, pt.x, pt.y, host, None).0;
+            let id = if let Some(q) = &quick {
+                let mut state = QuickState::default();
+                let labels: Vec<_> = extra_owned.iter().map(|(id,t)| (*id,t.as_str())).collect();
+                let at = windows_sys::Win32::Foundation::POINT { x: pt.x, y: pt.y };
+                let (choice, shares) = super::menus::quick_menu(host.0, &paths_owned, &labels, Some(at), |m| state.build(menu, HMENU(m),kind(&paths_owned)));
+                state.shares = shares;
+                *q.lock().unwrap() = state;
+                choice as i32
+            } else {
+                TrackPopupMenuEx(menu, TPM_RETURNCMD.0 | TPM_RIGHTBUTTON.0, pt.x, pt.y, host, None).0
+            };
             let _ = PostMessageW(Some(host), WM_NULL, WPARAM(0), LPARAM(0));
             drop(_guard);
 
-            if id == 0 || extra_owned.iter().any(|e| e.0 as i32 == id) {
+            if id == 0 || (quick.is_some() && id >= 0x9000) || extra_owned.iter().any(|e| e.0 as i32 == id) {
                 if !desktop && GetForegroundWindow() == host {
                     let _ = SetForegroundWindow(HWND(main_raw as *mut c_void));
                 }
@@ -1919,5 +1952,57 @@ mod drop_tests {
         assert!(super::paste_data_object(HWND::default(), &empty_data, &dir).is_err());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod first_layer_tests {
+    use super::*;
+    #[test]
+    fn first_layer_args() {
+        let exe=std::env::current_exe().unwrap();
+        let files=[PathBuf::from(r"C:\中文 & test.txt"),PathBuf::from(r"C:\第二.txt")];
+        assert_eq!(app_command(&exe,&files).unwrap().get_args().collect::<Vec<_>>(),files);
+        for bad in [r"C:\nonexistent-qa.exe","test.exe",r"\\host\app.exe","bad.cmd"] {
+            assert!(app_command(std::path::Path::new(bad),&files).is_none());
+        }
+    }
+    #[test]
+    fn first_layer_default_and_explicit_empty() {
+        assert_eq!(pinned_labels(None), ["7-Zip"]);
+        assert!(pinned_labels(Some("")).is_empty());
+        assert_eq!(pinned_labels(Some("7-Zip\n7-Zip\n\n")), ["7-Zip"]);
+        assert_eq!(menu_key("&7-Zip"),"7-Zip");
+    }
+
+    #[test]
+    #[ignore = "needs Windows and the 7-Zip shell extension"]
+    fn first_layer_real_seven_zip() {
+        init();
+        let root = std::env::temp_dir().join(format!("WinRust 選單 QA {}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let a = root.join("第一 個檔案.txt");
+        let b = root.join("第二個檔案.txt");
+        let folder = root.join("測試 目錄");
+        std::fs::create_dir(&folder).unwrap();
+        for f in [&a,&b] { std::fs::write(f,"fixture").unwrap(); }
+        for paths in [vec![a.clone()],vec![folder.clone()],vec![a.clone(),b.clone()]] {
+            unsafe {
+                let cm:IContextMenu = ui(HWND::default(),&paths).unwrap();
+                let shell=CreatePopupMenu().unwrap();
+                let _guard=super::super::menu::Popup::new(shell.0);
+                cm.QueryContextMenu(shell,0,1,0x7FFF,CMF_NORMAL).ok().unwrap();
+                let short=CreatePopupMenu().unwrap();
+                let _short=super::super::menu::Popup::new(short.0);
+                append_pinned(shell,short,&pinned_labels(None));
+                assert_eq!(GetMenuItemCount(Some(short)),1);
+                let sub=GetSubMenu(short,0);
+                assert!(!sub.is_invalid() && GetMenuItemCount(Some(sub))>0);
+                assert!((1..=0x7fff).contains(&GetMenuItemID(sub,0)));
+            }
+        }
+        for f in [a,b] {std::fs::remove_file(f).unwrap();}
+        std::fs::remove_dir(folder).unwrap();
+        std::fs::remove_dir(root).unwrap();
     }
 }

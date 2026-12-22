@@ -175,7 +175,7 @@ pub(super) fn calc_all_sizes_label() -> &'static str { t!("Вычислить р
 
 /// The short menu for the selection: WinRust's own, so it shows at once. `extra` = the items the long menu has on top,
 /// their labels are reused here. Returns `(picked_id, share_entries)` (id 0: none).
-pub(super) fn quick_menu(h: HWND, paths: &[PathBuf], extra: &[(u32, &str)], at: Option<POINT>) -> (u32, Vec<share::ShareEntry>) {
+pub(super) fn quick_menu(h: HWND, paths: &[PathBuf], extra: &[(u32, &str)], at: Option<POINT>, inject: impl FnOnce(*mut std::ffi::c_void)) -> (u32, Vec<share::ShareEntry>) {
     let single = paths.len() == 1;
     unsafe {
         let m = CreatePopupMenu();
@@ -202,6 +202,7 @@ pub(super) fn quick_menu(h: HWND, paths: &[PathBuf], extra: &[(u32, &str)], at: 
         menu::sep(m);
         reuse(MENU_EXTRACT, "\u{E896}");
         reuse(MENU_ZIP, "\u{E8B7}");
+        inject(m);
         reuse(if extra.iter().any(|e| e.0 == MENU_TERM) { MENU_TERM } else { MENU_CMD }, "\u{E756}");
         reuse(MENU_CODE, "\u{E943}");
         reuse(MENU_PIN, "\u{E718}");
@@ -255,15 +256,18 @@ pub(super) fn item_menu(h: HWND, dir: &Path, paths: &[PathBuf], at: Option<POINT
     let picked = if extra.is_empty() || unsafe { GetKeyState(0x10) } < 0 {
         sh::show(h, paths, extra, at, true)
     } else {
-        let (id, share_entries) = quick_menu(h, paths, extra, at);
-        match id {
-            0 => return,
-            MENU_MORE => sh::show(h, paths, extra, at, true),
-            id if share::is_share_id(id) => {
-                share::execute(h, id, &share_entries, paths);
+        let (result, state) = sh::show_quick(h, paths, extra, at);
+        match result {
+            Ok(sh::MenuChoice::Custom(MENU_MORE)) => sh::show(h, paths, extra, at, true),
+            Ok(sh::MenuChoice::Custom(id)) if share::is_share_id(id) => {
+                share::execute(h, id, &state.shares, paths);
                 return;
             }
-            id => Ok(sh::MenuChoice::Custom(id)),
+            Ok(sh::MenuChoice::Custom(id)) if id >= 0x9200 => {
+                state.apply(h, id, paths);
+                return;
+            }
+            other => other,
         }
     };
     match picked {

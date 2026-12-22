@@ -210,10 +210,16 @@ pub(super) fn set_icons_hidden(hide: bool) {
 /// Right click on empty space: the folder's own menu.
 #[allow(unsafe_op_in_unsafe_fn)]
 pub(super) unsafe fn bg_menu(h: HWND, at: Option<POINT>) {
+    folder_commands(h, at, false)
+}
+
+#[allow(unsafe_op_in_unsafe_fn)]
+pub(super) unsafe fn folder_commands(h: HWND, at: Option<POINT>, toolbar: bool) {
     if this_pc(&cur_dir()) {
         let menu = CreatePopupMenu();
         menu::item(menu, 1, "\u{E72C}", t!("Обновить", "Refresh", ja: "最新の情報に更新", pt: "Atualizar", zh: "刷新", es: "Actualizar", de: "Aktualisieren", fr: "Actualiser", tr: "Yenile", tw: "重新整理", uk: "Оновити"), false);
-        if menu::track(h, menu) == 1 { ui::nav_refresh(); reload(h); }
+        if toolbar { menu::item(menu, 98, "\u{E713}", crate::menu_text::caption(), false); }
+        match menu::track(h, menu) { 1 => { ui::nav_refresh(); reload(h); }, 98 => sh::menu_settings(h), _=>{} }
         return;
     }
     let m = CreatePopupMenu();
@@ -303,7 +309,16 @@ pub(super) unsafe fn bg_menu(h: HWND, at: Option<POINT>) {
         menu::item(m, 35, "\u{E7F4}", t!("Параметры экрана", "Display settings", ja: "ディスプレイ設定", pt: "Configurações de exibição", zh: "显示设置", es: "Configuración de pantalla", de: "Anzeigeeinstellungen", fr: "Paramètres d’affichage", tr: "Ekran ayarları", tw: "顯示設定", uk: "Параметри екрана"), false);
         menu::item(m, 36, "\u{E771}", t!("Персонализация", "Personalize", ja: "個人用設定", pt: "Personalizar", zh: "个性化", es: "Personalizar", de: "Anpassen", fr: "Personnaliser", tr: "Kişiselleştir", tw: "個人化", uk: "Персоналізація"), false);
     }
+    let mut custom = sh::QuickState::default();
+    if toolbar {
+        menu::sep(m);
+        menu::item(m, 98, "\u{E713}", crate::menu_text::caption(), false);
+    } else if !desk() && console_dir(&cur_dir()) {
+        custom.build(windows::Win32::UI::WindowsAndMessaging::HMENU::default(), windows::Win32::UI::WindowsAndMessaging::HMENU(m), 2);
+    }
     let id = menu::track_at(h, m, at);
+    if id == 98 && toolbar { return sh::menu_settings(h); }
+    if !desk() && id >= 0x9600 { return custom.apply(h, id as u32, &[cur_dir()]); }
     if choices.run(h, id) { return; }
     let dir = cur_dir();
     match id {
