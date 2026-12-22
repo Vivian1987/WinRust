@@ -1,0 +1,130 @@
+//! The quick-settings tiles that have a state of their own: Bluetooth and airplane mode (Windows.Devices.Radios), energy saver
+//! (the "best power efficiency" power mode), accessibility (sticky keys, filter keys, and whether Narrator / Magnifier run).
+//! Radio calls wait, so they run in a thread; the flyout reads the cached answer when it repaints.
+use std::sync::atomic::{AtomicBool, AtomicI8, Ordering::Relaxed};
+use windows::Devices::Radios::{Radio, RadioKind, RadioState};
+use winrust_common::radios::switch;
+use windows_sys::{
+    Win32::{
+        System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS},
+        UI::{Accessibility::*, WindowsAndMessaging::*},
+    },
+    core::GUID,
+};
+
+
+mod radios;
+mod system;
+mod night_light;
+mod media;
+mod vpn;
+
+pub use radios::{refresh, take_radio_denied, bluetooth, airplane, has_wifi, has_bluetooth, has_airplane, has_hotspot, set, set_wifi};
+pub use system::{energy_saver, set_energy_saver, sticky_keys, filter_keys, set_keys, running, accessibility_on, hotspot, set_hotspot};
+pub use night_light::{NIGHT_STEPS, night_strengths, night_kelvin, set_night_kelvin, night_light, set_night_light};
+pub use media::{Media, wall_ms, MEDIA, media, seek};
+pub(crate) use media::{preferred_session, read_media, media_matches_app};
+pub use vpn::{vpn_app, vpn_left_open, quit_vpn, vpn, has_vpn, vpn_connecting, toggle_vpn};
+#[cfg(test)]
+use night_light::{night_light_of, night_light_blob};
+#[cfg(test)]
+use vpn::{mullvad_state};
+#[cfg(test)]
+use radios::{wifi_available, bluetooth_available, airplane_available, hotspot_available};
+
+#[cfg(test)]
+use media::{choose};
+#[cfg(test)]
+use vpn::{may_stop_mullvad, ras_up};
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn media_session_matches_app_by_exe_or_aumid() {
+        use super::media_matches_app;
+        assert!(media_matches_app("Spotify.exe", r"C:\Users\u\AppData\Roaming\Spotify\Spotify.exe", ""));
+        assert!(media_matches_app("Chrome", r"C:\Program Files\Google\Chrome\Application\chrome.exe", ""));
+        assert!(media_matches_app("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify", r"C:\Windows\System32\ApplicationFrameHost.exe", "spotifyab.spotifymusic_zpdnekdrzrea0!spotify"));
+        assert!(media_matches_app("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify", r"C:\Program Files\Spotify\Spotify.exe", ""));
+        assert!(!media_matches_app("Spotify.exe", r"C:\Users\u\AppData\Local\Programs\Microsoft VS Code\Code.exe", ""));
+        assert!(!media_matches_app("", r"C:\Program Files\Spotify\Spotify.exe", ""));
+    }
+
+    #[test]
+    fn prefer_playing_session_and_keep_it_when_paused() {
+        use super::choose;
+        assert_eq!(choose(Some(1), None, [1, 2], |s| *s == 2), Some(2));
+        assert_eq!(choose(Some(1), Some(2), [2, 1], |_| true), Some(1));
+        assert_eq!(choose(Some(1), Some(2), [1, 2], |_| false), Some(2));
+        assert_eq!(choose(Some(1), Some(2), [1], |_| false), Some(1));
+        assert_eq!(choose(None, None, [2], |_| true), Some(2));
+    }
+
+    #[test]
+    fn night_light_blob_round_trip() {
+        let mut off = vec![0x43, 0x42, 0x01, 0x00, 0x0A, 0x02, 0x01, 0x00, 0x2A, 0x06, 0x10, 0x20, 0x30, 0x40, 0x50, 0x00, 0x2A, 0x2B, 0x0E, 0x10, 0x43, 0x42, 0x01, 0x00, 0xD0, 0x0A, 0x02, 0xC6, 0x14, 0x00, 0x00];
+        off[18] = 0x13;
+        assert_eq!(super::night_light_of(&off), Some(false));
+        let on = super::night_light_blob(&off, true).unwrap();
+        assert_eq!((super::night_light_of(&on), on.len(), &on[23..25], on[10]), (Some(true), off.len() + 2, &[0x10u8, 0x00][..], 0x11));
+        assert!(super::night_light_blob(&on, true).is_none()); // already on
+        let back = super::night_light_blob(&on, false).unwrap();
+        assert_eq!((super::night_light_of(&back), back.len(), back[11]), (Some(false), off.len(), 0x20)); // the counter moved on: [10] is 0x12
+        assert_eq!(back[10], 0x12);
+        assert_eq!(super::night_light_of(&[0u8; 5]), None);
+    }
+
+    #[test]
+    fn radio_capability_rules_hide_absent_hardware_only() {
+        use super::{airplane_available, bluetooth_available, hotspot_available, wifi_available};
+        // Desktop PC without Wi-Fi or Bluetooth hardware: hide all three.
+        assert!(!wifi_available(Some(false), -1));
+        assert!(!wifi_available(Some(false), -2));
+        assert!(!bluetooth_available(-1));
+        assert!(!airplane_available(-1));
+        assert!(!hotspot_available(false, false, -1));
+        // Laptop with Wi-Fi / Bluetooth turned off (0) or on (1): keep tiles visible.
+        assert!(wifi_available(Some(true), 0));
+        assert!(wifi_available(Some(true), -1));
+        assert!(wifi_available(Some(false), 0)); // WlanSvc stopped, WinRT still reports Wi-Fi radio
+        assert!(bluetooth_available(0));
+        assert!(bluetooth_available(1));
+        assert!(airplane_available(0));
+        assert!(airplane_available(1));
+        assert!(hotspot_available(true, false, -1));
+        assert!(hotspot_available(false, true, -1));
+        assert!(hotspot_available(false, false, 0));
+        // Unread initial state defaults to visible so nothing flashes away before probing.
+        assert!(wifi_available(None, -2));
+        assert!(bluetooth_available(-2));
+        assert!(airplane_available(-2));
+    }
+
+    #[test]
+    fn vpn_states_are_read_from_the_clients() {
+        use super::mullvad_state;
+        assert_eq!(mullvad_state("Connected to se-got-wg-001 in Gothenburg, Sweden\n"), 1);
+        assert_eq!(mullvad_state("Connecting to se-got-wg-001...\n"), 2);
+        assert_eq!(mullvad_state("Reconnecting to se-got-wg-001...\n"), 2);
+        assert_eq!(mullvad_state("Disconnected\n"), 0);
+        assert_eq!(mullvad_state("Blocked: no relays\n"), 0);
+    }
+
+    #[test]
+    fn mullvad_is_closed_only_once_the_tunnel_is_down_and_nothing_blocks() {
+        use super::may_stop_mullvad as may;
+        assert!(may("Disconnected\n", "Block traffic when the VPN is disconnected: off\n"));
+        assert!(!may("Disconnected\n", "Block traffic when the VPN is disconnected: on\n"), "lockdown keeps the internet blocked");
+        assert!(!may("Disconnecting...\n", "Block traffic when the VPN is disconnected: off\n"));
+        assert!(!may("Blocked: no relays\n", "Block traffic when the VPN is disconnected: off\n"));
+        assert!(!may("", ""), "no answer: leave it alone");
+    }
+
+    #[test]
+    fn windows_vpn_connections_are_listed() {
+        // nothing is connected on a test machine; the list is read (the DLL loads, the buffer is sized) without failing,
+        // twice, as the tile does
+        assert!(super::ras_up().iter().all(|n| !n.is_empty()));
+        assert!(super::ras_up().iter().all(|n| !n.is_empty()));
+    }
+}
