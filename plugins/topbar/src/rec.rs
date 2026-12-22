@@ -28,7 +28,8 @@ mod pill;
 
 pub(crate) use capture::{running, stop, finish, start};
 pub(crate) use pill::{stop_text};
-use capture::{Screen, capture};
+#[cfg(test)]
+use capture::capture;
 #[cfg(test)]
 use pill::{windows};
 
