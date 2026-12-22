@@ -15,6 +15,7 @@ The file manager, Recycle Bin and desktop. `main.rs` holds types, shared state, 
 | `edits.rs` | the subclassed edit boxes. |
 | `explorer_pins.rs` | Windows Explorer's pinned Quick access folders, read from its `.automaticDestinations-ms` Jump List (`DestList` stream) so a first run can import them (#1109). |
 | `finding.rs` | search, folder sizes and network drives. |
+| `folders.rs` | what is remembered about each folder: its sort order and how often it is opened (`folders.txt`). |
 | `handlers.rs` | the big arms of the window procedure |
 | `jobs.rs` | Background file jobs, faster than the shell's: copying (several files at once on SSDs, unbuffered I/O for big |
 | `listing.rs` | reading a folder into rows, sorting and grouping them. |
@@ -22,6 +23,7 @@ The file manager, Recycle Bin and desktop. `main.rs` holds types, shared state, 
 | `menus.rs` | the context menus and "open terminal here". |
 | `navigate.rs` | going to folders, the address bar, tabs and drive names. |
 | `openwith.rs` | "Open with…" (#667): Windows' picker when Explorer is the shell, else our own list of the file type's programs (IAssocHandler) and "Choose another app…". |
+| `pics.rs` | the thumbnails of folders seen before, kept in memory; the least used folder's go first. |
 | `pins.rs` | Rust Explorer's ordered Quick access list, independent of the Windows Shell's pins. / Compare paths that have |
 | `places.rs` | wallpaper, the saved window place and where the desktop icons may go. |
 | `power.rs` | The shut-down box behind Alt+F4 on the desktop (#189). Explorer shows one there, so our desktop shows its own: |

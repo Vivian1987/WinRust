@@ -67,6 +67,8 @@ mod clipcue; // the cue on files waiting on the clipboard: cut = dimmed icon, co
 mod share;
 mod thumbq; // which picture is made next: the rows on screen first
 mod viewmode;
+mod folders; // each folder's sort order and how often it is opened
+mod pics; // the thumbnails of folders seen before, the most used folders' longest
 mod wm;
 use wm::{WM_DESKCHANGED, WM_DESTHUMB, WM_DIRSIZE, WM_GO, WM_JOB, WM_LABEL_FULL, WM_LOOK, WM_NAV, WM_NET, WM_RENAMED, WM_RETRY, WM_SEARCH, WM_SELECT, WM_TAB, WM_TAB_DRAG, WM_TAB_DRAG_LEAVE, WM_TAB_MOVE, WM_THUMB};
 use places::*;
@@ -589,23 +591,19 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             WM_THUMB => {
                 let (era, row, bmp) = wm::THUMB.take(wp);
                 let (list, himl, ghiml, grouped) = ST.with_borrow(|st| (st.list, st.himl, st.ghiml, st.grouped_icons));
+                let mut kept = false;
                 // a picture made for the size before a Ctrl+wheel step does not fit the new image list
                 let mut bm: windows_sys::Win32::Graphics::Gdi::BITMAP = std::mem::zeroed();
                 windows_sys::Win32::Graphics::Gdi::GetObjectW(bmp as _, size_of::<windows_sys::Win32::Graphics::Gdi::BITMAP>() as i32, &mut bm as *mut _ as _);
                 if wm::LISTING.is_live(era) && bm.bmWidth == thumb() {
-                    // the grouped icon view has its own taller image list, which leaves room above the picture for the heading
-                    let idx = if grouped {
-                        let gb = sh::pad_group(bmp as _);
-                        let i = if gb.is_null() { -1 } else { ImageList_Add(ghiml as _, gb as _, ptr::null_mut()) };
-                        if !gb.is_null() { windows_sys::Win32::Graphics::Gdi::DeleteObject(gb as _); }
-                        i
-                    } else {
-                        ImageList_Add(himl as _, bmp as _, ptr::null_mut())
-                    };
-                    let ok = idx >= 0 && ST.with_borrow_mut(|st| st.rows.get_mut(row).map(|r| r.thumb = idx).is_some());
-                    if ok { put(list, LVM_REDRAWITEMS, row, row as isize); }
+                    let idx = pics::add(himl, ghiml, grouped, bmp);
+                    kept = idx >= 0 && ST.with_borrow_mut(|st| {
+                        let State { dir, rows, .. } = st;
+                        rows.get_mut(row).map(|r| { r.thumb = idx; pics::keep(dir, r, bmp); }).is_some()
+                    });
+                    if kept { put(list, LVM_REDRAWITEMS, row, row as isize); }
                 }
-                windows_sys::Win32::Graphics::Gdi::DeleteObject(bmp as _);
+                if !kept { windows_sys::Win32::Graphics::Gdi::DeleteObject(bmp as _); }
                 0
             }
             WM_DESTHUMB => {
@@ -839,10 +837,6 @@ fn main() {
             SetWindowPos(d, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
             ptr::null_mut()
         } else {
-            if let Some((c, a)) = fs::read_to_string(sort_file()).ok().as_deref().and_then(parse_sort) {
-                SORT_COL.store(c, Relaxed); // the order the last window had (#218)
-                SORT_ASC.store(a, Relaxed);
-            }
             // where it was last closed, maximized again if it was (#71); a first start gets the default size
             let p = winrust_common::place::centered(ui::sc(1000), ui::sc(660));
             let win = CreateWindowExW(0, cls.as_ptr(), ptr::null(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, p.x, p.y, p.w, p.h, 0 as _, 0 as _, inst, ptr::null());

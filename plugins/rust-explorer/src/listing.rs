@@ -76,7 +76,7 @@ pub(super) fn downloads_dir() -> Option<PathBuf> {
     DIR.with(|d| d.get_or_init(|| sh::known_dir(&windows::Win32::UI::Shell::FOLDERID_Downloads)).clone())
 }
 
-fn same_path(a: &str, b: &str) -> bool { a.trim_end_matches(['\\', '/']).eq_ignore_ascii_case(b.trim_end_matches(['\\', '/'])) }
+pub(super) fn same_path(a: &str, b: &str) -> bool { a.trim_end_matches(['\\', '/']).eq_ignore_ascii_case(b.trim_end_matches(['\\', '/'])) }
 
 /// Whether the rows of `dir` are shown under date headings: Windows groups the Downloads folder by date out of the box,
 /// and the folder menu can switch grouping on everywhere (or off in Downloads).
@@ -86,7 +86,7 @@ pub(super) fn group_on(dir: &Path) -> bool {
     if is_downloads(dir) { !group_off_marker().exists() } else { group_marker().exists() }
 }
 
-fn is_downloads(dir: &Path) -> bool {
+pub(super) fn is_downloads(dir: &Path) -> bool {
     downloads_dir().is_some_and(|d| same_path(&dir.to_string_lossy(), &d.to_string_lossy()))
 }
 
@@ -564,14 +564,19 @@ pub(super) unsafe fn fill_icon_groups(list: HWND, keep: bool) {
 }
 
 pub(super) fn load(h: HWND, dir: PathBuf) {
-    if ST.with_borrow(|st| st.dir != dir) { wm::NETWORK_NAV.bump(); }
+    let moved = ST.with_borrow(|st| st.dir != dir);
+    if moved { wm::NETWORK_NAV.bump(); }
     let seen = changed_at(&dir); // taken before reading, so a change in between is not missed
+    let sort = (SORT_COL.load(Relaxed), SORT_ASC.load(Relaxed));
+    let set_sort = |(col, asc)| { SORT_COL.store(col, Relaxed); SORT_ASC.store(asc, Relaxed); };
     if !desk() {
+        set_sort(folders::sort_of(&dir)); // each folder has its own
         clear_search_live();
         ui::set_search(None); // a folder again: the pill shows its path, and rows group again
         ui::place_edit(ST.with_borrow(|st| st.tab));
     }
-    let Some(rows) = rows_of(&dir) else { return };
+    let Some(rows) = rows_of(&dir) else { set_sort(sort); return };
+    if moved && !desk() { folders::visited(&dir); }
     load_rows(h, dir, seen, rows);
 }
 
