@@ -68,7 +68,10 @@ The taskbar replacement. `main.rs` holds types, shared state, the window procedu
 | `taskbar.rs` | hiding the stock Windows taskbar and bringing it back. |
 | `thumbs.rs` | window cards with live DWM previews: the Alt+Tab grid and the previews above an app button (#92). |
 | `touchpad.rs` | the precision touchpad's contacts through Raw Input, put together into frames for `gesture.rs`; acts on a recognized swipe. |
-| `tray.rs` | the tray host and its icons |
+| `tray/mod.rs` | the tray host window lifecycle and Explorer watcher (`msg`, `proc`, `order`, `hover` submodules). |
+| `tray/msg.rs` | `Shell_NotifyIcon` tray icon message parsing and updates. |
+| `tray/order.rs` | tray icon clicks, bar vs overflow ordering, and persisted overflow order. |
+| `tray/proc.rs` | tray host window procedure, appbar queries, and icon bounds. |
 | `tray_icon.rs` | The rule for a tray icon update (NIF_ICON), kept free of Windows types so it can be tested on any host. |
 | `widgets.rs` | widgets: the built-in processor and memory ones (#205) and the mods'. The `widget` blocks of the mods run in r |
 | `wmi.rs` | WMI over COM: what used to be a PowerShell `Get-CimInstance` (~0.5 s and a new process per call). / Connects t |
