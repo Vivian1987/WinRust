@@ -3,40 +3,6 @@
 
 use super::*;
 
-/// Right click on Start: the Win+X menu (Explorer's own is gone with the bar).
-/// Win+X: (label in ru/en/ja/pt/zh, target); "!" targets are actions of ours, the rest goes through `open`.
-pub(crate) const WINX_TOOLS: [(&str, &str, &str, &str, &str, &str); 16] = [
-    ("Центр мобильности", "Mobility Center", "モビリティ センター", "Central de Mobilidade", "移动中心", "mblctr.exe"),
-    ("Приложения и возможности", "Apps and Features", "アプリと機能", "Aplicativos e Recursos", "应用和功能", "ms-settings:appsfeatures"),
-    ("Электропитание", "Power Options", "電源オプション", "Opções de Energia", "电源选项", "powercfg.cpl"),
-    ("Просмотр событий", "Event Viewer", "イベント ビューアー", "Visualizador de Eventos", "事件查看器", "eventvwr.msc"),
-    ("Система", "System", "システム", "Sistema", "系统", "ms-settings:about"),
-    ("Диспетчер устройств", "Device Manager", "デバイス マネージャー", "Gerenciador de Dispositivos", "设备管理器", "devmgmt.msc"),
-    ("Сетевые подключения", "Network Connections", "ネットワーク接続", "Conexões de Rede", "网络连接", "ms-settings:network"),
-    ("Управление дисками", "Disk Management", "ディスクの管理", "Gerenciamento de Disco", "磁盘管理", "diskmgmt.msc"),
-    ("Управление компьютером", "Computer Management", "コンピューターの管理", "Gerenciamento do Computador", "计算机管理", "compmgmt.msc"),
-    ("Терминал", "Terminal", "ターミナル", "Terminal", "终端", "!term"),
-    ("Диспетчер задач", "Task Manager", "タスク マネージャー", "Gerenciador de Tarefas", "任务管理器", "taskmgr.exe"),
-    ("Параметры", "Settings", "設定", "Configurações", "设置", "ms-settings:"),
-    ("Проводник", "File Explorer", "エクスプローラー", "Explorador de Arquivos", "文件资源管理器", "shell:MyComputerFolder"),
-    ("Выполнить", "Run", "ファイル名を指定して実行", "Executar", "运行", "!run"),
-    ("Рабочий стол", "Desktop", "デスクトップ", "Área de Trabalho", "桌面", "!desktop"),
-    ("Представление задач", "Task View", "タスク ビュー", "Visão de Tarefas", "任务视图", "!taskview"),
-];
-pub(crate) const WINX_POWER: [(&str, &str, &str, &str, &str, &str); 5] = [
-    ("Блокировка", "Lock", "ロック", "Bloquear", "锁定", "!lock"),
-    ("Сон", "Sleep", "スリープ", "Suspender", "睡眠", "!sleep"),
-    ("Гибернация", "Hibernate", "休止状態", "Hibernar", "休眠", "!hibernate"),
-    ("Перезагрузка", "Restart", "再起動", "Reiniciar", "重启", "!restart"),
-    ("Завершение работы", "Shut down", "シャットダウン", "Desligar", "关机", "!shutdown"),
-];
-/// The letters of each Win+X item in order, Windows' own (#321): Win+X, U, U shuts down; U, R restarts. The test below
-/// keeps them on their items: one item added on top once shifted them all, and U, U hibernated.
-pub(crate) const WINX_KEYS: [&str; 21] = ["b", "f", "o", "v", "y", "m", "w", "k", "g", "i", "t", "n", "e", "r", "d", "", "", "us", "uh", "ur", "uu"];
-
-// ---------- window magnet (#133): a dragged window that ends near a screen edge or another window's edge sticks to it ----------
-
-
 pub(crate) unsafe fn click(h: i32, left: bool, mid: bool) {
     liquid::note(&format!("click {h} left {left}"));
     match h {
