@@ -90,7 +90,7 @@ pub(crate) fn notice_video() -> bool {
 }
 
 /// The picture the bar shows now.
-pub(crate) fn notice_sel_path() -> Option<PathBuf> {
+fn notice_sel_path() -> Option<PathBuf> {
     SHOTS.with_borrow(|s| s.get(SEL.get().min(s.len().saturating_sub(1))).map(|n| n.path.clone()))
 }
 
