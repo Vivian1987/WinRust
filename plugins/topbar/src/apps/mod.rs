@@ -28,7 +28,7 @@ use icons::{is_apps_folder};
 #[cfg(test)]
 use process::{may_sweep_descendants};
 #[cfg(test)]
-use win_icon::{cached_aumid_icon, cached_icon_with, store_aumid};
+use win_icon::{cached_aumid_icon, cached_icon_with, own_app_id, store_aumid};
 
 #[cfg(test)]
 mod tests {
