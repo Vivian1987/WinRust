@@ -1,6 +1,6 @@
 # topbar
 
-The taskbar replacement. `main.rs` holds types, shared state, the window procedure and `main`; `fly.rs` is the flyouts (Start, Wi-Fi, volume, calendar). Do not start the bar to try a change unless asked: it hides the Windows taskbar. Test with `scripts\check.ps1 -p topbar`.
+The taskbar replacement. `main.rs` holds types, shared state, the window procedure and `main`; `fly/mod.rs` is the flyouts (Start, Wi-Fi, volume, calendar). Do not start the bar to try a change unless asked: it hides the Windows taskbar. Test with `scripts\check.ps1 -p topbar`.
 
 | File under `src/` | What |
 |---|---|
@@ -20,7 +20,7 @@ The taskbar replacement. `main.rs` holds types, shared state, the window procedu
 | `events.rs` | window events and the keyboard hook helpers. |
 | `file_manager.rs` | The old File Explorer shortcut and the default Rust shortcut are aliases only while Rust Explorer handles fold |
 | `fit.rs` | how long the bar must be to fit its buttons (pure, tested) |
-| `fly.rs` | Own flyouts instead of the stock Windows ones: Start (search + all apps + power), Wi-Fi, volume, battery (+ br |
+| `fly/mod.rs` | Own flyouts instead of the stock Windows ones: Start, Wi-Fi, volume, battery, calendar (`state.rs`, `sync.rs`, `layout.rs`, `pos.rs`, `panel.rs`, `open.rs`, `actions.rs`, `actions_panel.rs`, `wnd.rs`, `wnd_mouse.rs`, `wnd_key.rs`). |
 | `fly/appicons.rs` | loading icons of the Start list in the background. |
 | `fly/calendar.rs` | the month grid and reminders. |
 | `fly/draw.rs` | drawing the flyouts. |
