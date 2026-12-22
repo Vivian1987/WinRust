@@ -8,9 +8,11 @@ mod layouts;
 mod menu;
 mod worker;
 
-pub(crate) use layouts::{layouts, KlidHint, klid_hint, layout_short, layout_names};
+pub(crate) use layouts::{layouts, layout_names, LANG_TRY};
+#[cfg(test)]
+use layouts::{KlidHint, klid_hint, layout_short};
 pub(crate) use menu::{lang_menu, own_foreground, next_lang};
-pub(crate) use worker::{lang_target, LangRetry, lang_retry, set_lang, init, stop, refresh_lang, lang_ready};
+pub(crate) use worker::{lang_target, LangRetry, lang_retry, set_lang, init, stop, refresh_lang, lang_ready, LANG_LABEL, SIG};
 #[cfg(test)]
 use worker::{IMC_GETCONVERSIONMODE, IMC_GETOPENSTATUS, LANG_MISS_LIMIT, chinese_mode, update_language_label};
 

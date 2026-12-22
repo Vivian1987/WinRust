@@ -1,6 +1,9 @@
 //! Several Chinese text services can share a single HKL. Keep the TSF identity
 //! separate from both the layout and the IME's native/alphanumeric mode.
 use super::*;
+use super::layouts::lang_short_of;
+use super::worker::LANG_LABEL;
+use windows_sys::Win32::System::SystemServices::LANG_CHINESE;
 use windows::Win32::UI::TextServices::*;
 use windows_core::GUID;
 

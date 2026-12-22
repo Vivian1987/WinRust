@@ -1,4 +1,7 @@
 use super::*;
+use super::layouts::LANG_TRY;
+use std::sync::mpsc;
+use windows_sys::Win32::{System::{SystemServices::LANG_CHINESE, Threading::GetCurrentThreadId}, UI::Input::Ime::{IME_CMODE_NATIVE, ImmGetDefaultIMEWnd}};
 pub(super) unsafe fn focused_window(tid: u32, fallback: HWND) -> HWND {
     let mut gi: GUITHREADINFO = zeroed();
     gi.cbSize = size_of::<GUITHREADINFO>() as u32;

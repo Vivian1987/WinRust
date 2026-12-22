@@ -24,10 +24,9 @@ pub(super) unsafe fn choices(own: bool) -> (Vec<Choice>, Choice) {
 }
 
 thread_local! {
-    pub(super) static LANG_TRY: Cell<(u32, usize, usize, isize)> = const { Cell::new((0, 0, 0, 0)) }; // (thread, layout before, layout asked for, window asked) of the last switch, checked by timer 7
+    pub(crate) static LANG_TRY: Cell<(u32, usize, usize, isize)> = const { Cell::new((0, 0, 0, 0)) }; // (thread, layout before, layout asked for, window asked) of the last switch, checked by timer 7
 }
-use std::sync::mpsc;
-use windows_sys::Win32::{System::{SystemServices::LANG_CHINESE, Threading::GetCurrentThreadId}, UI::Input::Ime::{IME_CMODE_NATIVE, ImmGetDefaultIMEWnd}};
+use windows_sys::Win32::System::SystemServices::LANG_CHINESE;
 
 /// The installed keyboard layouts and the one the app in front uses.
 pub(crate) unsafe fn layouts() -> (Vec<HKL>, HKL) {
@@ -127,7 +126,7 @@ pub(crate) fn layout_short(klid: &str, lang_short: &str) -> String {
     if tag.len() >= 2 { tag } else { lang_short.to_string() }
 }
 
-fn lang_short_of(lang: u32) -> String {
+pub(super) fn lang_short_of(lang: u32) -> String {
     let mut b = [0u16; 16];
     let n = unsafe { GetLocaleInfoW(lang, 3, b.as_mut_ptr(), 16) }.max(1) as usize - 1; // LOCALE_SABBREVLANGNAME
     let s = String::from_utf16_lossy(&b[..n]).to_uppercase();
