@@ -1,7 +1,7 @@
 //! Snipping overlay capture completion, video recording, mode switching, and selection actions.
 
 use super::*;
-use super::draw::draw_stroke;
+use super::draw::{draw_stroke, press_width_scale};
 
 /// Composites `orig` + all recorded annotations into a cropped `HBITMAP` for the selection.
 pub(super) unsafe fn render_selection_bitmap() -> Option<(HBITMAP, String, Rect, i32, i32)> {
