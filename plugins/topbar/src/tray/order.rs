@@ -1,6 +1,7 @@
 //! topbar: tray icon clicks, bar vs overflow ordering, and persisted overflow order.
 
 use super::*;
+use super::proc::LAST_CLICK;
 
 thread_local! {
     pub(super) static OVER_ORDER: RefCell<OverflowOrder> = RefCell::new(OverflowOrder::read(appdata_file("topbar-overflow-order.txt")));
@@ -211,7 +212,7 @@ pub(crate) fn over_idx() -> Vec<usize> {
 }
 
 /// Adds `key` to the shown list, or removes it when it is already there.
-pub(crate) fn flip_shown(cur: &mut Vec<String>, key: &str) {
+pub(super) fn flip_shown(cur: &mut Vec<String>, key: &str) {
     match cur.iter().position(|k| k == key) {
         Some(p) => drop(cur.remove(p)),
         None => cur.push(key.to_string()),

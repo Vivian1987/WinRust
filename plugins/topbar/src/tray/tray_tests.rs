@@ -5,6 +5,9 @@ use super::*;
 #[cfg(test)]
 mod tray_cases {
     use super::*;
+    use super::super::msg::*;
+    use super::super::order::*;
+    use super::super::proc::*;
 
     #[test]
     fn the_hide_list_matches_by_exe_name_or_guid() {

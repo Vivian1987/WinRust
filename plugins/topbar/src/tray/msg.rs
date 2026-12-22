@@ -1,8 +1,9 @@
 //! topbar: tray notification icon message handling (Shell_NotifyIcon).
 
 use super::*;
+use super::order::overflow_key;
 
-pub(crate) fn hide_onedrive() -> bool {
+fn hide_onedrive() -> bool {
     // topbar.cfg sits next to the exe (the launcher writes it); no file or no line = OneDrive hidden
     std::env::current_exe().ok().and_then(|e| std::fs::read_to_string(e.with_file_name("topbar.cfg")).ok()).is_none_or(|c| !c.contains("hide_onedrive=0"))
 }
@@ -10,7 +11,7 @@ pub(crate) fn hide_onedrive() -> bool {
 /// Tray icons the user chose to hide, from topbar-hide-tray-icons.txt (in %APPDATA%, like the other settings): one icon
 /// per line, either the owner's exe name ("steam.exe") or the icon's GUID as 32 hex digits; "#" starts a comment.
 /// Most apps register with a zero GUID, so those are matched by exe name only.
-pub(crate) fn hidden_by_user(guid: &[u8; 16], exe: &str) -> bool {
+fn hidden_by_user(guid: &[u8; 16], exe: &str) -> bool {
     std::fs::read_to_string(appdata_file("topbar-hide-tray-icons.txt")).is_ok_and(|c| hidden_line(&c, guid, exe))
 }
 
@@ -31,7 +32,7 @@ pub(super) fn own_icon(guid: &[u8; 16]) -> bool {
 
 /// WM_COPYDATA (dwData 1) from Shell_NotifyIcon: u32 magic, u32 NIM_*, then the platform-neutral NOTIFYICONDATA
 /// (32-bit handles): hWnd@12 uID@16 uFlags@20 callback@24 hIcon@28 dwState@288 mask@292 version@808 guid@944.
-pub(crate) const TRAY_DATA: usize = 964;
+pub(super) const TRAY_DATA: usize = 964;
 
 /// The process that owns a window, 0 when it is gone.
 pub(crate) unsafe fn window_pid(h: HWND) -> u32 {
@@ -58,7 +59,7 @@ pub(super) unsafe fn owns_guid(x: &TIcon, h: HWND) -> bool {
 /// show (#545). Accepted is false for a request the bar cannot carry out, above all NIM_MODIFY of an icon that was never
 /// added: a tray library that first tries to modify and only then adds trusts Shell_NotifyIcon's answer and would
 /// otherwise never add its icon.
-pub(crate) unsafe fn tray_msg(d: &[u8]) -> (bool, bool) {
+pub(super) unsafe fn tray_msg(d: &[u8]) -> (bool, bool) {
     if d.len() < TRAY_DATA {
         return (false, false);
     }
