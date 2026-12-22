@@ -118,9 +118,6 @@ pub fn touch_keyboard() {
     let _ = std::process::Command::new(exe).spawn();
 }
 
-/// The app list starts under the store banner, or in its place (#352); in the macOS style under the favourites and
-/// the list's caption.
-
 mod catalog;
 mod favorites;
 mod filter;

@@ -9,12 +9,9 @@ fn hidden_search_returns_for_typing_and_ime() {
     assert!(search_visible(true, false, false));
     assert!(search_visible(true, true, true));
 }
-/// The mod store's row: WinRust's styles show it unless it is switched off, the macOS style only when asked to.
-
 #[cfg(test)]
 mod windows_recent_tests {
-    use super::*;
-    use super::filter::{push_windows_recent, select_windows_recent, windows_recent_candidate};
+    use super::filter::{push_windows_recent, select_windows_recent};
 
     #[test]
     fn explicit_launches_are_case_folded_most_recent_first_and_bounded() {
@@ -92,6 +89,7 @@ mod navigation_tests {
 #[cfg(test)]
 mod pinyin_tests {
     use super::*;
+    use winrust_common::apps::score_pre;
 
     fn has(name: &str, full: &str, ini: &str) -> bool {
         pinyin_keys(name).iter().any(|(f, i)| f == full && i == ini)
