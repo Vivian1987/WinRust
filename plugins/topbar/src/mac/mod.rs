@@ -20,7 +20,6 @@ mod system;
 pub(crate) use anim::*;
 pub(crate) use corner::*;
 pub(crate) use corner::floats;
-pub(crate) use draw::*;
 pub(crate) use draw::paint;
 pub(crate) use icons::*;
 pub(crate) use labels::*;
