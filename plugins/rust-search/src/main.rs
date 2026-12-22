@@ -204,7 +204,7 @@ fn open_volume(drive: char) -> Result<HANDLE, String> {
     if h == INVALID_HANDLE_VALUE {
         return Err(winrust_common::tf!(
             "cannot open {drive}: (error {}). Run from an elevated (admin) shell; volume must be NTFS.",
-            "cannot open {drive}: (error {}). Run from an elevated (admin) shell; volume must be NTFS.",
+            "cannot open {drive}: (error {}). Run from an elevated (admin) shell; volume must be NTFS.", ar: "لا يمكن لـ  فتح {drive}: (خطأ {}). تشغيل من قذيفة (المسؤول) مرتفعة؛ يجب أن يكون الحجم NTFS.",
             tw: "無法開啟 {drive}:（錯誤 {}）。請以系統管理員身分執行，並確認磁碟區使用 NTFS。", uk: "не вдалося відкрити {drive}: (помилка {}). Запустіть з оболонки з правами адміністратора; том має бути NTFS.",
             unsafe { GetLastError() }
         ));
@@ -255,7 +255,7 @@ fn scan(h: HANDLE) -> Result<Index, String> {
             return if e == ERROR_HANDLE_EOF {
                 idx.shrink();
                 Ok(idx)
-            } else { Err(winrust_common::tf!("FSCTL_ENUM_USN_DATA failed (error {e})", "FSCTL_ENUM_USN_DATA failed (error {e})", tw: "FSCTL_ENUM_USN_DATA 失敗（錯誤 {e}）", uk: "Помилка FSCTL_ENUM_USN_DATA (код {e})")) };
+            } else { Err(winrust_common::tf!("FSCTL_ENUM_USN_DATA failed (error {e})", "FSCTL_ENUM_USN_DATA failed (error {e})", ar: "فشل  FSCTL_ENUM_USN_DATA (خطأ {e})", tw: "FSCTL_ENUM_USN_DATA 失敗（錯誤 {e}）", uk: "Помилка FSCTL_ENUM_USN_DATA (код {e})")) };
         }
         let b = &buf[..n as usize];
         med.StartFileReferenceNumber = u64::from_le_bytes(b[..8].try_into().unwrap());
@@ -276,14 +276,14 @@ fn journal(h: HANDLE) -> Result<USN_JOURNAL_DATA_V0, String> {
     }
     let err = unsafe { GetLastError() };
     if err != ERROR_JOURNAL_NOT_ACTIVE {
-        return Err(winrust_common::tf!("USN journal not available (error {err})", "USN journal not available (error {err})", tw: "無法使用 USN 變更日誌（錯誤 {err}）", uk: "Журнал USN недоступний (помилка {err})"));
+        return Err(winrust_common::tf!("USN journal not available (error {err})", "USN journal not available (error {err})", ar: "دفتر يومية USN غير متوفر (خطأ {err})", tw: "無法使用 USN 變更日誌（錯誤 {err}）", uk: "Журнал USN недоступний (помилка {err})"));
     }
     // A drive nobody asked for one yet (a games or data disk) has none and the search used to give up on it. Made with
     // Windows' own default size (32 MB, grown 8 MB at a time), as its indexer would; nothing else on the drive changes.
     let create = CREATE_USN_JOURNAL_DATA { MaximumSize: 32 << 20, AllocationDelta: 8 << 20 };
     let made = unsafe { DeviceIoControl(h, FSCTL_CREATE_USN_JOURNAL, &create as *const _ as _, size_of::<CREATE_USN_JOURNAL_DATA>() as u32, ptr::null_mut(), 0, &mut n, ptr::null_mut()) != 0 };
     if !made || !query(&mut j, &mut n) {
-        return Err(winrust_common::tf!("USN journal not available and could not be made (error {})", "USN journal not available and could not be made (error {})", tw: "無法使用或建立 USN 變更日誌（錯誤 {}）", uk: "Журнал USN недоступний і не вдалося його створити (помилка {})", unsafe { GetLastError() }));
+        return Err(winrust_common::tf!("USN journal not available and could not be made (error {})", "USN journal not available and could not be made (error {})", ar: "دفتر يومية USN غير متاح ولا يمكن إعداده (خطأ {})", tw: "無法使用或建立 USN 變更日誌（錯誤 {}）", uk: "Журнал USN недоступний і не вдалося його створити (помилка {})", unsafe { GetLastError() }));
     }
     Ok(j)
 }
@@ -316,7 +316,7 @@ fn tail(drive: char, sh: &Mutex<Shared>) {
             DeviceIoControl(h, FSCTL_READ_USN_JOURNAL, &rd as *const _ as _, size_of::<READ_USN_JOURNAL_DATA_V0>() as u32, buf.as_mut_ptr() as _, buf.len() as u32, &mut n, ptr::null_mut())
         };
         if ok == 0 {
-            eprintln!("{}", winrust_common::tf!("journal read failed (error {}); rebuilding the index", "journal read failed (error {}); rebuilding the index", tw: "無法讀取變更日誌（錯誤 {}），正在重建索引", uk: "не вдалося прочитати журнал (помилка {}); перебудова індексу", unsafe { GetLastError() }));
+            eprintln!("{}", winrust_common::tf!("journal read failed (error {}); rebuilding the index", "journal read failed (error {}); rebuilding the index", ar: "فشلت قراءة دفتر اليومية  (الخطأ {})؛ إعادة بناء الفهرس", tw: "無法讀取變更日誌（錯誤 {}），正在重建索引", uk: "не вдалося прочитати журнал (помилка {}); перебудова індексу", unsafe { GetLastError() }));
             unsafe { CloseHandle(h) };
             return;
         }
@@ -359,12 +359,12 @@ fn maintain(drive: char, sh: Arc<Mutex<Shared>>) {
             }) {
                 Ok((idx, j)) => {
                     *sh.lock().unwrap() = Shared { idx, jid: j.UsnJournalID, usn: j.NextUsn, dirty: true };
-                    eprintln!("{}", winrust_common::t!("index rebuilt", "index rebuilt", tw: "已重建索引", uk: "індекс перебудовано"));
+                    eprintln!("{}", winrust_common::t!("index rebuilt", "index rebuilt", ar: "إعادة بناء مؤشر", tw: "已重建索引", uk: "індекс перебудовано"));
                     break;
                 }
                 Err(e) => {
                     backoff = (backoff * 2).min(120);
-                    eprintln!("{}", winrust_common::tf!("rebuild failed: {e}; retrying in {backoff}s", "rebuild failed: {e}; retrying in {backoff}s", tw: "重建失敗：{e}。將於 {backoff} 秒後重試。", uk: "не вдалося перебудувати: {e}; повтор через {backoff}с"));
+                    eprintln!("{}", winrust_common::tf!("rebuild failed: {e}; retrying in {backoff}s", "rebuild failed: {e}; retrying in {backoff}s", ar: "فشلت إعادة بناء : {e}؛ إعادة المحاولة في {backoff}s", tw: "重建失敗：{e}。將於 {backoff} 秒後重試。", uk: "не вдалося перебудувати: {e}; повтор через {backoff}с"));
                     thread::sleep(Duration::from_secs(backoff));
                 }
             }
@@ -411,7 +411,7 @@ fn save(drive: char, sh: &Mutex<Shared>) {
         fs::rename(&tmp, &path)
     });
     if let Err(e) = r {
-        eprintln!("{}", winrust_common::tf!("cannot save index to {}: {e}", "cannot save index to {}: {e}", tw: "無法將索引儲存至 {}：{e}", uk: "не вдалося зберегти індекс до {}: {e}", path.display()));
+        eprintln!("{}", winrust_common::tf!("cannot save index to {}: {e}", "cannot save index to {}: {e}", ar: "لا يمكن لـ  حفظ الفهرس إلى {}: {e}", tw: "無法將索引儲存至 {}：{e}", uk: "не вдалося зберегти індекс до {}: {e}", path.display()));
     }
 }
 
@@ -577,7 +577,7 @@ fn pipe_security(allow: Option<&str>) -> Result<Option<SECURITY_ATTRIBUTES>, Str
     let mut sd = ptr::null_mut();
     let ok = unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), 1, &mut sd, ptr::null_mut()) };
     if ok == 0 {
-        return Err(winrust_common::tf!("bad --allow SID (error {})", "bad --allow SID (error {})", tw: "--allow 指定的 SID 無效（錯誤 {}）", uk: "неправильний --allow SID (помилка {})", unsafe { GetLastError() }));
+        return Err(winrust_common::tf!("bad --allow SID (error {})", "bad --allow SID (error {})", ar: "معرّف SID غير صالح في --allow (الخطأ {})", tw: "--allow 指定的 SID 無效（錯誤 {}）", uk: "неправильний --allow SID (помилка {})", unsafe { GetLastError() }));
     }
     // sd is intentionally never freed: it lives as long as the pipe, i.e. the process
     Ok(Some(SECURITY_ATTRIBUTES { nLength: size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: sd, bInheritHandle: 0 }))
@@ -617,7 +617,7 @@ fn serve(drive: char, allow: Option<String>) -> Result<(), String> {
             CreateNamedPipeW(name.as_ptr(), PIPE_ACCESS_DUPLEX | first, PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, INSTANCES, 1 << 16, 1 << 16, 0, sa.as_ref().map_or(ptr::null(), |s| s as *const _))
         };
         if pipe == INVALID_HANDLE_VALUE {
-            return Err(winrust_common::tf!("cannot create pipe (error {}); is a server already running?", "cannot create pipe (error {}); is a server already running?", tw: "無法建立管道（錯誤 {}）。服務可能已在執行。", uk: "не вдалося створити канал (помилка {}); можливо, сервер уже запущено?", unsafe { GetLastError() }));
+            return Err(winrust_common::tf!("cannot create pipe (error {}); is a server already running?", "cannot create pipe (error {}); is a server already running?", ar: "لا يمكن لـ  إنشاء توجيه (خطأ {})؛ هل الخادم قيد التشغيل بالفعل؟", tw: "無法建立管道（錯誤 {}）。服務可能已在執行。", uk: "не вдалося створити канал (помилка {}); можливо, сервер уже запущено?", unsafe { GetLastError() }));
         }
         pipes.push(pipe as usize);
     }
@@ -662,13 +662,13 @@ fn answer(pipe: HANDLE, drive: char, idx: &Mutex<Shared>) -> ! {
 fn bench(drive: char, args: &[String]) -> Result<(), String> {
     let terms = split_terms(&args.join(" "));
     if terms.is_empty() {
-        return Err(winrust_common::t!("usage: rs --bench <term>", "usage: rs --bench <term>", tw: "用法：rs --bench <關鍵字>", uk: "використання: rs --bench <term>").into());
+        return Err(winrust_common::t!("usage: rs --bench <term>", "usage: rs --bench <term>", ar: "طريقة الاستخدام: rs --bench <term>", tw: "用法：rs --bench <關鍵字>", uk: "використання: rs --bench <term>").into());
     }
     let idx = scan(open_volume(drive)?)?;
     for _ in 0..5 {
         let t = Instant::now();
         let (_, total) = query(&idx, drive, &terms, &[]);
-        println!("{}", winrust_common::tf!("query {:?} -> {total} hits in {:?}", "query {:?} -> {total} hits in {:?}", tw: "查詢 {:?}，找到 {total} 筆結果，耗時 {:?}", uk: "запит {:?} -> {total} збігів за {:?}", terms, t.elapsed()));
+        println!("{}", winrust_common::tf!("query {:?} -> {total} hits in {:?}", "query {:?} -> {total} hits in {:?}", ar: "استعلام  {:?} -> نتائج {total} في {:?}", tw: "查詢 {:?}，找到 {total} 筆結果，耗時 {:?}", uk: "запит {:?} -> {total} збігів за {:?}", terms, t.elapsed()));
     }
     Ok(())
 }
@@ -679,7 +679,7 @@ fn ps(script: &str) -> Result<String, String> {
     let o = std::process::Command::new("powershell")
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
         .output()
-        .map_err(|e| winrust_common::tf!("cannot run powershell: {e}", "cannot run powershell: {e}", tw: "無法執行 PowerShell：{e}", uk: "не вдалося запустити powershell: {e}"))?;
+        .map_err(|e| winrust_common::tf!("cannot run powershell: {e}", "cannot run powershell: {e}", ar: "لا يمكن لـ  تشغيل بوويرشيل: {e}", tw: "無法執行 PowerShell：{e}", uk: "не вдалося запустити powershell: {e}"))?;
     if o.status.success() {
         Ok(String::from_utf8_lossy(&o.stdout).into_owned())
     } else {
@@ -721,25 +721,25 @@ fn install() -> Result<(), String> {
         }
     };
     if !winrust_common::reg::valid_sid(&sid) {
-        return Err(winrust_common::tf!("cannot determine your SID from: {who}", "cannot determine your SID from: {who}", tw: "無法從以下內容判斷你的 SID：{who}", uk: "не вдалося визначити ваш SID із: {who}"));
+        return Err(winrust_common::tf!("cannot determine your SID from: {who}", "cannot determine your SID from: {who}", ar: "لا يمكن لـ  تحديد SID الخاص بك من: {who}", tw: "無法從以下內容判斷你的 SID：{who}", uk: "не вдалося визначити ваш SID із: {who}"));
     }
     let drives = fixed_ntfs_drives();
     if drives.is_empty() {
-        return Err(winrust_common::t!("no fixed NTFS drives found", "no fixed NTFS drives found", tw: "找不到使用 NTFS 的固定式磁碟機", uk: "не знайдено фіксованих дисків NTFS").into());
+        return Err(winrust_common::t!("no fixed NTFS drives found", "no fixed NTFS drives found", ar: "لم يتم العثور على محركات أقراص NTFS ثابتة", tw: "找不到使用 NTFS 的固定式磁碟機", uk: "не знайдено фіксованих дисків NTFS").into());
     }
     let _ = ps(&format!("Get-ScheduledTask -TaskName '{TASK}*' -ErrorAction SilentlyContinue | Stop-ScheduledTask; Start-Sleep 1"));
     let dir = install_dir();
     let dst = dir.join("rs.exe");
     let me = env::current_exe().map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(&dir).map_err(|e| winrust_common::tf!("{}: {e} (run as admin)", "{}: {e} (run as admin)", tw: "{}：{e}（請以系統管理員身分執行）", uk: "{}: {e} (запустіть від імені адміністратора)", dir.display()))?;
+    std::fs::create_dir_all(&dir).map_err(|e| winrust_common::tf!("{}: {e} (run as admin)", "{}: {e} (run as admin)", ar: "{}: {e} (تشغيل كمسؤول)", tw: "{}：{e}（請以系統管理員身分執行）", uk: "{}: {e} (запустіть від імені адміністратора)", dir.display()))?;
     if me.canonicalize().ok() != dst.canonicalize().ok() {
-        std::fs::copy(&me, &dst).map_err(|e| winrust_common::tf!("copy to {}: {e}", "copy to {}: {e}", tw: "無法複製到 {}：{e}", uk: "копіювання до {}: {e}", dst.display()))?;
+        std::fs::copy(&me, &dst).map_err(|e| winrust_common::tf!("copy to {}: {e}", "copy to {}: {e}", ar: "نسخ  إلى {}: {e}", tw: "無法複製到 {}：{e}", uk: "копіювання до {}: {e}", dst.display()))?;
     }
     let off: Vec<String> = ps(&task_script(&drives, &dst.display().to_string(), &sid))?.lines().filter_map(|l| l.trim().strip_prefix("off ")).map(|d| format!("{d}:")).collect();
     let names: Vec<String> = drives.iter().map(|d| format!("{d}:")).filter(|d| !off.contains(d)).collect();
-    println!("{}", winrust_common::tf!("installed to {} for {} and started; runs at every boot. Query with: rs <term>", "installed to {} for {} and started; runs at every boot. Query with: rs <term>", tw: "已安裝至 {}，並啟動 {} 的搜尋服務。服務會在每次開機時啟動。查詢方式：rs <關鍵字>", uk: "встановлено до {} для {} і запущено; запускається під час кожного завантаження. Запит: rs <term>", dst.display(), names.join(" ")));
+    println!("{}", winrust_common::tf!("installed to {} for {} and started; runs at every boot. Query with: rs <term>", "installed to {} for {} and started; runs at every boot. Query with: rs <term>", ar: "تم تثبيت  على {} لـ {} وبدأ؛ يعمل في كل التمهيد. الاستعلام باستخدام: rs <term>", tw: "已安裝至 {}，並啟動 {} 的搜尋服務。服務會在每次開機時啟動。查詢方式：rs <關鍵字>", uk: "встановлено до {} для {} і запущено; запускається під час кожного завантаження. Запит: rs <term>", dst.display(), names.join(" ")));
     if !off.is_empty() {
-        println!("{}", winrust_common::tf!("kept disabled: {}", "kept disabled: {}", tw: "維持停用：{}", uk: "залишено вимкненим: {}", off.join(" ")));
+        println!("{}", winrust_common::tf!("kept disabled: {}", "kept disabled: {}", ar: "تم إبقاء  معطلاً: {}", tw: "維持停用：{}", uk: "залишено вимкненим: {}", off.join(" ")));
     }
     Ok(())
 }
@@ -749,7 +749,7 @@ fn uninstall() -> Result<(), String> {
     let _ = std::fs::remove_dir_all(install_dir());
     // the service's saved indexes live in SYSTEM's profile
     let _ = std::fs::remove_dir_all(PathBuf::from(env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into())).join(r"System32\config\systemprofile\AppData\Local\rs-search"));
-    println!("{}", winrust_common::t!("uninstalled", "uninstalled", tw: "已解除安裝", uk: "видалено"));
+    println!("{}", winrust_common::t!("uninstalled", "uninstalled", ar: "تم إلغاء تثبيت", tw: "已解除安裝", uk: "видалено"));
     Ok(())
 }
 
@@ -772,7 +772,7 @@ fn serve_log(drive: char) {
     let Ok(f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) else { return };
     unsafe { SetStdHandle(STD_ERROR_HANDLE, f.into_raw_handle() as _) };
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    eprintln!("{}", winrust_common::tf!("[{t}] serve {drive}: start", "[{t}] serve {drive}: start", tw: "[{t}] 正在啟動 {drive}: 的搜尋服務", uk: "[{t}] serve {drive}: старт")); // unix seconds, like the launcher's install.log
+    eprintln!("{}", winrust_common::tf!("[{t}] serve {drive}: start", "[{t}] serve {drive}: start", ar: "[{t}] يخدم {drive}: البداية", tw: "[{t}] 正在啟動 {drive}: 的搜尋服務", uk: "[{t}] serve {drive}: старт")); // unix seconds, like the launcher's install.log
 }
 
 fn main() {
@@ -809,7 +809,7 @@ fn main() {
         match content::search(&query, || true, |_| ()) {
             Some(paths) => paths.iter().for_each(|p| println!("{p}")),
             None => {
-                eprintln!("{}", winrust_common::t!("searching inside files needs the running rust-search service (update it if it is old)", "searching inside files needs the running rust-search service (update it if it is old)", tw: "搜尋檔案內容需要執行 rust-search 服務。如果版本過舊，請先更新。", uk: "для пошуку всередині файлів потрібна запущена служба rust-search (оновіть її, якщо вона застаріла)"));
+                eprintln!("{}", winrust_common::t!("searching inside files needs the running rust-search service (update it if it is old)", "searching inside files needs the running rust-search service (update it if it is old)", ar: "يتطلب البحث داخل الملفات تشغيل خدمة rust-search (حدّثها إذا كانت قديمة).", tw: "搜尋檔案內容需要執行 rust-search 服務。如果版本過舊，請先更新。", uk: "для пошуку всередині файлів потрібна запущена служба rust-search (оновіть її, якщо вона застаріла)"));
                 std::process::exit(1);
             }
         }
@@ -817,7 +817,7 @@ fn main() {
     }
     let terms = split_terms(&q);
     if terms.is_empty() {
-        eprintln!("{}", winrust_common::t!("usage: rs [-d X] <term>...   |   rs [-d X] --serve", "usage: rs [-d X] <term>...   |   rs [-d X] --serve", tw: "用法：rs [-d X] <關鍵字>...   |   rs [-d X] --serve", uk: "використання: rs [-d X] <term>...   |   rs [-d X] --serve"));
+        eprintln!("{}", winrust_common::t!("usage: rs [-d X] <term>...   |   rs [-d X] --serve", "usage: rs [-d X] <term>...   |   rs [-d X] --serve", ar: "طريقة الاستخدام: rs [-d X] <term>...   |   rs [-d X] --serve", tw: "用法：rs [-d X] <關鍵字>...   |   rs [-d X] --serve", uk: "використання: rs [-d X] <term>...   |   rs [-d X] --serve"));
         std::process::exit(2);
     }
 
@@ -831,7 +831,7 @@ fn main() {
                 print!("{out}");
             }
             Some(Err(e)) => {
-                eprintln!("{}", winrust_common::tf!("cannot reach the {d}: service: {e}", "cannot reach the {d}: service: {e}", tw: "無法連線至 {d}: 的搜尋服務：{e}", uk: "не вдалося зв'язатися зі службою {d}: {e}"));
+                eprintln!("{}", winrust_common::tf!("cannot reach the {d}: service: {e}", "cannot reach the {d}: service: {e}", ar: "لا يمكن لـ  الوصول إلى {d}: الخدمة: {e}", tw: "無法連線至 {d}: 的搜尋服務：{e}", uk: "не вдалося зв'язатися зі службою {d}: {e}"));
                 std::process::exit(1);
             }
             None => {}
@@ -847,7 +847,7 @@ fn main() {
             eprintln!("{e}");
             std::process::exit(1);
         });
-        eprintln!("{}", winrust_common::tf!("no server running; indexed {} entries on {d}: in {:?}", "no server running; indexed {} entries on {d}: in {:?}", tw: "搜尋服務未啟動，已為 {d}: 的 {} 個項目建立索引，耗時 {:?}", uk: "сервер не запущено; проіндексовано {} записів на {d}: за {:?}", idx.len(), t.elapsed()));
+        eprintln!("{}", winrust_common::tf!("no server running; indexed {} entries on {d}: in {:?}", "no server running; indexed {} entries on {d}: in {:?}", ar: "لا يوجد خادم قيد التشغيل؛ إدخالات {} المفهرسة على {d}: في {:?}", tw: "搜尋服務未啟動，已為 {d}: 的 {} 個項目建立索引，耗時 {:?}", uk: "сервер не запущено; проіндексовано {} записів на {d}: за {:?}", idx.len(), t.elapsed()));
         let rules: Vec<Exclude> = rules.iter().filter(|r| r.drive.is_none_or(|x| x == d)).cloned().collect();
         print!("{}", render(&idx, d, &terms, &rules));
     }

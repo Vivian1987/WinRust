@@ -561,11 +561,11 @@ pub fn load_apps() {
     // the classic panels Windows' own search finds and neither list above has (#307)
     let sys = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     for (name, file) in [
-        (t!("Программы и компоненты", "Programs and Features", ja: "プログラムと機能", pt: "Programas e Recursos", zh: "程序和功能", es: "Programas y características", de: "Programme und Features", fr: "Programmes et fonctionnalités", tr: "Programlar ve Özellikler", tw: "程式和功能", uk: "Програми та засоби"), "appwiz.cpl"),
-        (t!("Диспетчер устройств", "Device Manager", ja: "デバイス マネージャー", pt: "Gerenciador de Dispositivos", zh: "设备管理器", es: "Administrador de dispositivos", de: "Geräte-Manager", fr: "Gestionnaire de périphériques", tr: "Aygıt Yöneticisi", tw: "裝置管理員", uk: "Диспетчер пристроїв"), "devmgmt.msc"),
-        (t!("Управление дисками", "Disk Management", ja: "ディスクの管理", pt: "Gerenciamento de Disco", zh: "磁盘管理", es: "Administración de discos", de: "Datenträgerverwaltung", fr: "Gestion des disques", tr: "Disk Yönetimi", tw: "磁碟管理", uk: "Керування дисками"), "diskmgmt.msc"),
-        (t!("Сетевые подключения", "Network Connections", ja: "ネットワーク接続", pt: "Conexões de Rede", zh: "网络连接", es: "Conexiones de red", de: "Netzwerkverbindungen", fr: "Connexions réseau", tr: "Ağ Bağlantıları", tw: "網路連線", uk: "Мережеві підключення"), "ncpa.cpl"),
-        (t!("Свойства системы", "System Properties", ja: "システムのプロパティ", pt: "Propriedades do Sistema", zh: "系统属性", es: "Propiedades del sistema", de: "Systemeigenschaften", fr: "Propriétés système", tr: "Sistem Özellikleri", tw: "系統內容", uk: "Властивості системи"), "sysdm.cpl"),
+        (t!("Программы и компоненты", "Programs and Features", ar: "برامج ومميزات", ja: "プログラムと機能", pt: "Programas e Recursos", zh: "程序和功能", es: "Programas y características", de: "Programme und Features", fr: "Programmes et fonctionnalités", tr: "Programlar ve Özellikler", tw: "程式和功能", uk: "Програми та засоби"), "appwiz.cpl"),
+        (t!("Диспетчер устройств", "Device Manager", ar: "إدارة الأجهزة", ja: "デバイス マネージャー", pt: "Gerenciador de Dispositivos", zh: "设备管理器", es: "Administrador de dispositivos", de: "Geräte-Manager", fr: "Gestionnaire de périphériques", tr: "Aygıt Yöneticisi", tw: "裝置管理員", uk: "Диспетчер пристроїв"), "devmgmt.msc"),
+        (t!("Управление дисками", "Disk Management", ar: "إدارة الأقراص", ja: "ディスクの管理", pt: "Gerenciamento de Disco", zh: "磁盘管理", es: "Administración de discos", de: "Datenträgerverwaltung", fr: "Gestion des disques", tr: "Disk Yönetimi", tw: "磁碟管理", uk: "Керування дисками"), "diskmgmt.msc"),
+        (t!("Сетевые подключения", "Network Connections", ar: "اتصالات الشبكة", ja: "ネットワーク接続", pt: "Conexões de Rede", zh: "网络连接", es: "Conexiones de red", de: "Netzwerkverbindungen", fr: "Connexions réseau", tr: "Ağ Bağlantıları", tw: "網路連線", uk: "Мережеві підключення"), "ncpa.cpl"),
+        (t!("Свойства системы", "System Properties", ar: "خصائص النظام", ja: "システムのプロパティ", pt: "Propriedades do Sistema", zh: "系统属性", es: "Propiedades del sistema", de: "Systemeigenschaften", fr: "Propriétés système", tr: "Sistem Özellikleri", tw: "系統內容", uk: "Властивості системи"), "sysdm.cpl"),
     ] {
         v.push(AppEntry::new(name.to_string(), wide(&format!(r"{sys}\System32\{file}")), false));
     }
@@ -653,7 +653,7 @@ pub(super) enum Shown {
 
 /// The folder row Windows 11 has in place of Administrative Tools, Accessories, System Tools and Windows PowerShell.
 pub(super) fn windows_tools() -> &'static str {
-    t!("Инструменты Windows", "Windows Tools", ja: "Windows ツール", pt: "Ferramentas do Windows", zh: "Windows 工具", es: "Herramientas de Windows", de: "Windows-Tools", fr: "Outils Windows", tr: "Windows Araçları", tw: "Windows 工具", ko: "Windows 도구", uk: "Інструменти Windows")
+    t!("Инструменты Windows", "Windows Tools", ar: "أدوات Windows", ja: "Windows ツール", pt: "Ferramentas do Windows", zh: "Windows 工具", es: "Herramientas de Windows", de: "Windows-Tools", fr: "Outils Windows", tr: "Windows Araçları", tw: "Windows 工具", ko: "Windows 도구", uk: "Інструменти Windows")
 }
 
 /// How Windows' own Start shows an entry. `folder`: its Start menu folder (None at the top), `target`: what it opens, in lower
@@ -798,9 +798,9 @@ pub(super) unsafe fn on_files(hw: HWND, hd: HDROP) {
     }
     DragFinish(hd);
     note(&match added.len() {
-        0 => t!("Уже в Пуске", "Already in Start", ja: "すでにスタートにあります", pt: "Já está no Iniciar", zh: "已在开始菜单中", es: "Ya está en Inicio", de: "Bereits im Start", fr: "Déjà dans Démarrer", tr: "Zaten Başlat'ta", tw: "已在開始功能表中", uk: "Уже в «Пуску»").to_string(),
-        1 => winrust_common::tf!("Added to Start: {}", "Added to Start: {}", tw: "已將「{}」釘選到「開始」", uk: "Додано до Пуску: {}", added[0]),
-        n => winrust_common::tf!("Added {n} items to Start", "Added {n} items to Start", tw: "已將 {n} 個項目釘選到「開始」", uk: "Додано елементів до Пуску: {n}"),
+        0 => t!("Уже в Пуске", "Already in Start", ar: "موجود بالفعل في البداية", ja: "すでにスタートにあります", pt: "Já está no Iniciar", zh: "已在开始菜单中", es: "Ya está en Inicio", de: "Bereits im Start", fr: "Déjà dans Démarrer", tr: "Zaten Başlat'ta", tw: "已在開始功能表中", uk: "Уже в «Пуску»").to_string(),
+        1 => winrust_common::tf!("Added to Start: {}", "Added to Start: {}", ar: "تمت إضافة  إلى البداية: {}", tw: "已將「{}」釘選到「開始」", uk: "Додано до Пуску: {}", added[0]),
+        n => winrust_common::tf!("Added {n} items to Start", "Added {n} items to Start", ar: "تمت إضافة عناصر {n} للبدء", tw: "已將 {n} 個項目釘選到「開始」", uk: "Додано елементів до Пуску: {n}"),
     });
     KillTimer(hw, 6);
     InvalidateRect(hw, null(), 0);

@@ -372,9 +372,9 @@ pub(super) unsafe fn drop_files(hwnd: HWND, h: i32, files: Vec<String>) {
             fly::toggle(fly::Kind::Start);
         }
         fly::note(&match added.len() {
-            0 => t!("Already in Start", "Already in Start", tw: "已釘選到「開始」", uk: "Уже в Пуску").to_string(),
-            1 => tf!("Added to Start: {}", "Added to Start: {}", tw: "已將「{}」釘選到「開始」", uk: "Додано до Пуску: {}", name(added[0])),
-            n => tf!("Added {n} items to Start", "Added {n} items to Start", tw: "已將 {n} 個項目釘選到「開始」", uk: "Додано елементів до Пуску: {n}"),
+            0 => t!("Already in Start", "Already in Start", ar: "موجود بالفعل في البداية", tw: "已釘選到「開始」", uk: "Уже в Пуску").to_string(),
+            1 => tf!("Added to Start: {}", "Added to Start: {}", ar: "تمت إضافة  إلى البداية: {}", tw: "已將「{}」釘選到「開始」", uk: "Додано до Пуску: {}", name(added[0])),
+            n => tf!("Added {n} items to Start", "Added {n} items to Start", ar: "تمت إضافة عناصر {n} للبدء", tw: "已將 {n} 個項目釘選到「開始」", uk: "Додано елементів до Пуску: {n}"),
         });
     } else if let Some((exe, args, manager)) = button_app(h) {
         // the app that starts from here must be allowed to come to the front, the bar never holds the foreground

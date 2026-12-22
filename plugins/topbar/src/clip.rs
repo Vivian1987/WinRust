@@ -120,32 +120,32 @@ fn argb(c: u32, alpha: u8) -> u32 {
 
 fn top_item_meta(act: TopAction) -> (&'static str, &'static str) {
     match act {
-        TopAction::Video(false) => ("\u{E722}", t!("Снимок", "Photo", ja: "静止画", pt: "Foto", zh: "截图", cs: "Snímek", es: "Foto", de: "Foto", fr: "Photo", tr: "Fotoğraf", tw: "截圖", ko: "캡처", uk: "Знімок")),
+        TopAction::Video(false) => ("\u{E722}", t!("Снимок", "Photo", ar: "صورة", ja: "静止画", pt: "Foto", zh: "截图", cs: "Snímek", es: "Foto", de: "Foto", fr: "Photo", tr: "Fotoğraf", tw: "截圖", ko: "캡처", uk: "Знімок")),
         TopAction::Video(true) if crate::rec::running() => ("\u{E71A}", crate::rec::stop_text()),
-        TopAction::Video(true) => ("\u{E714}", t!("Видео", "Video", ja: "動画", pt: "Vídeo", zh: "视频", cs: "Video", es: "Vídeo", de: "Video", fr: "Vidéo", tr: "Video", tw: "影片", ko: "동영상", uk: "Відео")),
-        TopAction::Mode(Mode::Region) => ("\u{E7A8}", t!("Область", "Region", tw: "區域", zh: "区域", uk: "Регіон")),
-        TopAction::Mode(Mode::Window) => ("\u{E737}", t!("Окно", "Window", tw: "視窗", zh: "窗口", uk: "Вікно")),
-        TopAction::Mode(Mode::Full) => ("\u{E740}", t!("Весь", "Full", tw: "全螢幕", zh: "全屏", uk: "Повний")),
+        TopAction::Video(true) => ("\u{E714}", t!("Видео", "Video", ar: "فيديو", ja: "動画", pt: "Vídeo", zh: "视频", cs: "Video", es: "Vídeo", de: "Video", fr: "Vidéo", tr: "Video", tw: "影片", ko: "동영상", uk: "Відео")),
+        TopAction::Mode(Mode::Region) => ("\u{E7A8}", t!("Область", "Region", ar: "المنطقة", tw: "區域", zh: "区域", uk: "Регіон")),
+        TopAction::Mode(Mode::Window) => ("\u{E737}", t!("Окно", "Window", ar: "نافذة", tw: "視窗", zh: "窗口", uk: "Вікно")),
+        TopAction::Mode(Mode::Full) => ("\u{E740}", t!("Весь", "Full", ar: "كامل", tw: "全螢幕", zh: "全屏", uk: "Повний")),
         TopAction::Close => ("\u{E8BB}", ""),
     }
 }
 
 fn sel_item_meta(act: SelAction) -> (&'static str, &'static str) {
     match act {
-        SelAction::Tool(Tool::Pen) => ("\u{E76D}", t!("Перо", "Pen", tw: "畫筆", zh: "画笔", uk: "Перо")),
-        SelAction::Tool(Tool::Rect) => ("\u{E739}", t!("Рамка", "Box", tw: "方框", zh: "矩形框", uk: "Рамка")),
-        SelAction::Tool(Tool::Arrow) => ("\u{E72A}", t!("Стрелка", "Arrow", tw: "箭頭", zh: "箭头", uk: "Стрілка")),
-        SelAction::Tool(Tool::Blur) => ("\u{E80A}", t!("Размыть", "Blur", tw: "模糊", zh: "模糊", uk: "Розмити")),
+        SelAction::Tool(Tool::Pen) => ("\u{E76D}", t!("Перо", "Pen", ar: "قلم", tw: "畫筆", zh: "画笔", uk: "Перо")),
+        SelAction::Tool(Tool::Rect) => ("\u{E739}", t!("Рамка", "Box", ar: "صندوق", tw: "方框", zh: "矩形框", uk: "Рамка")),
+        SelAction::Tool(Tool::Arrow) => ("\u{E72A}", t!("Стрелка", "Arrow", ar: "السهم", tw: "箭頭", zh: "箭头", uk: "Стрілка")),
+        SelAction::Tool(Tool::Blur) => ("\u{E80A}", t!("Размыть", "Blur", ar: "طمس", tw: "模糊", zh: "模糊", uk: "Розмити")),
         SelAction::Undo => ("\u{E7A7}", ""),
-        SelAction::Pin => ("\u{E718}", t!("Закреп.", "Pin", tw: "釘選", zh: "贴图", uk: "Закріп.")),
-        SelAction::Edit => ("\u{E790}", t!("Изм.", "Edit", tw: "編輯", zh: "编辑", uk: "Змін.")),
-        SelAction::Save => ("\u{E74E}", t!("Сохр.", "Save", tw: "儲存", zh: "保存", uk: "Збер.")),
-        SelAction::Text => ("\u{E8D2}", t!("Текст", "Text", ja: "テキスト", pt: "Texto", zh: "文字", es: "Texto", de: "Text", fr: "Texte", tr: "Metin", tw: "文字", uk: "Текст")),
-        SelAction::Copy => ("\u{E8C8}", t!("Копир.", "Copy", tw: "複製", zh: "复制", uk: "Копіюв.")),
+        SelAction::Pin => ("\u{E718}", t!("Закреп.", "Pin", ar: "تثبيت", tw: "釘選", zh: "贴图", uk: "Закріп.")),
+        SelAction::Edit => ("\u{E790}", t!("Изм.", "Edit", ar: "تحرير", tw: "編輯", zh: "编辑", uk: "Змін.")),
+        SelAction::Save => ("\u{E74E}", t!("Сохр.", "Save", ar: "حفظ", tw: "儲存", zh: "保存", uk: "Збер.")),
+        SelAction::Text => ("\u{E8D2}", t!("Текст", "Text", ar: "نص", ja: "テキスト", pt: "Texto", zh: "文字", es: "Texto", de: "Text", fr: "Texte", tr: "Metin", tw: "文字", uk: "Текст")),
+        SelAction::Copy => ("\u{E8C8}", t!("Копир.", "Copy", ar: "نسخ", tw: "複製", zh: "复制", uk: "Копіюв.")),
         SelAction::Clear => ("\u{E8BB}", ""),
-        SelAction::Sound if sound_on() => ("\u{E767}", t!("Со звуком", "Sound on", ja: "音声あり", pt: "Com som", zh: "有声音", cs: "Se zvukem", es: "Con sonido", de: "Mit Ton", fr: "Avec son", tr: "Sesli", tw: "有聲音", ko: "소리 켬", uk: "Зі звуком")),
-        SelAction::Sound => ("\u{E74F}", t!("Без звука", "Sound off", ja: "音声なし", pt: "Sem som", zh: "无声音", cs: "Bez zvuku", es: "Sin sonido", de: "Ohne Ton", fr: "Sans son", tr: "Sessiz", tw: "無聲音", ko: "소리 끔", uk: "Звук вимкнено")),
-        SelAction::Record => ("\u{E7C8}", t!("Записать", "Record", ja: "録画", pt: "Gravar", zh: "录制", cs: "Nahrát", es: "Grabar", de: "Aufnehmen", fr: "Enregistrer", tr: "Kaydet", tw: "錄製", ko: "녹화", uk: "Записати")),
+        SelAction::Sound if sound_on() => ("\u{E767}", t!("Со звуком", "Sound on", ar: "تشغيل الصوت", ja: "音声あり", pt: "Com som", zh: "有声音", cs: "Se zvukem", es: "Con sonido", de: "Mit Ton", fr: "Avec son", tr: "Sesli", tw: "有聲音", ko: "소리 켬", uk: "Зі звуком")),
+        SelAction::Sound => ("\u{E74F}", t!("Без звука", "Sound off", ar: "إيقاف الصوت", ja: "音声なし", pt: "Sem som", zh: "无声音", cs: "Bez zvuku", es: "Sin sonido", de: "Ohne Ton", fr: "Sans son", tr: "Sessiz", tw: "無聲音", ko: "소리 끔", uk: "Звук вимкнено")),
+        SelAction::Record => ("\u{E7C8}", t!("Записать", "Record", ar: "سجل", ja: "録画", pt: "Gravar", zh: "录制", cs: "Nahrát", es: "Grabar", de: "Aufnehmen", fr: "Enregistrer", tr: "Kaydet", tw: "錄製", ko: "녹화", uk: "Записати")),
     }
 }
 

@@ -137,16 +137,16 @@ pub(crate) fn restart_all_stale() -> Result<usize, String> {
 
 fn fmt_age(secs: Option<u64>) -> String {
     let Some(ts) = secs else {
-        return t!("Не проверялось", "Never checked", ja: "未確認", pt: "Nunca verificado", zh: "从未检查", es: "Nunca comprobado", de: "Nie geprüft", fr: "Jamais vérifié", tr: "Hiç denetlenmedi", tw: "從未檢查", ko: "확인한 적 없음", uk: "Ще не перевірялося").into();
+        return t!("Не проверялось", "Never checked", ar: "لم يتم التحقق منه مطلقًا", ja: "未確認", pt: "Nunca verificado", zh: "从未检查", es: "Nunca comprobado", de: "Nie geprüft", fr: "Jamais vérifié", tr: "Hiç denetlenmedi", tw: "從未檢查", ko: "확인한 적 없음", uk: "Ще не перевірялося").into();
     };
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(ts, |d| d.as_secs());
     let diff = now.saturating_sub(ts);
     if diff < 60 {
-        t!("только что", "just now", ja: "たった今", pt: "agora mesmo", zh: "刚刚", es: "justo ahora", de: "gerade eben", fr: "à l’instant", tr: "az önce", tw: "剛剛", ko: "방금", uk: "щойно").into()
+        t!("только что", "just now", ar: "الآن", ja: "たった今", pt: "agora mesmo", zh: "刚刚", es: "justo ahora", de: "gerade eben", fr: "à l’instant", tr: "az önce", tw: "剛剛", ko: "방금", uk: "щойно").into()
     } else if diff < 3600 {
-        tf!("{} мин назад", "{} min ago", ja: "{} 分前", pt: "há {} min", zh: "{} 分钟前", es: "hace {} min", de: "vor {} Min.", fr: "il y a {} min", tr: "{} dk önce", tw: "{} 分鐘前", ko: "{}분 전", uk: "{} хв тому", diff / 60)
+        tf!("{} мин назад", "{} min ago", ar: "{} منذ دقيقة", ja: "{} 分前", pt: "há {} min", zh: "{} 分钟前", es: "hace {} min", de: "vor {} Min.", fr: "il y a {} min", tr: "{} dk önce", tw: "{} 分鐘前", ko: "{}분 전", uk: "{} хв тому", diff / 60)
     } else {
-        tf!("{} ч назад", "{} hr ago", ja: "{} 時間前", pt: "há {} h", zh: "{} 小时前", es: "hace {} h", de: "vor {} Std.", fr: "il y a {} h", tr: "{} sa önce", tw: "{} 小時前", ko: "{}시간 전", uk: "{} год тому", diff / 3600)
+        tf!("{} ч назад", "{} hr ago", ar: "{} منذ ساعة", ja: "{} 時間前", pt: "há {} h", zh: "{} 小时前", es: "hace {} h", de: "vor {} Std.", fr: "il y a {} h", tr: "{} sa önce", tw: "{} 小時前", ko: "{}시간 전", uk: "{} год тому", diff / 3600)
     }
 }
 
@@ -154,7 +154,7 @@ fn restart_banner(count: usize) -> String {
     if count == 1 {
         t!(
             "1 приложение нужно перезапустить, чтобы применить обновление. Выберите ниже или нажмите «Перезапустить все».",
-            "1 running app needs to restart to apply the update. Select it below or click Restart all.",
+            "1 running app needs to restart to apply the update. Select it below or click Restart all.", ar: "يحتاج التطبيق قيد التشغيل  1 إلى إعادة التشغيل لتطبيق التحديث. حدده أدناه أو انقر فوق إعادة تشغيل الكل.",
             ja: "更新を適用するには、実行中のアプリ 1 件の再起動が必要です。下で選択するか「すべて再起動」を押してください。",
             pt: "1 app em execução precisa reiniciar para aplicar a atualização. Selecione abaixo ou clique em Reiniciar tudo.",
             zh: "有 1 个正在运行的应用需要重启以应用更新。请在下方选择或点击“全部重启”。",
@@ -168,7 +168,7 @@ fn restart_banner(count: usize) -> String {
     } else {
         tf!(
             "Нужно перезапустить приложений: {count}, чтобы применить обновление. Выберите ниже или нажмите «Перезапустить все».",
-            "{count} running apps need to restart to apply the update. Select which to restart below or click Restart all.",
+            "{count} running apps need to restart to apply the update. Select which to restart below or click Restart all.", ar: "{count} تحتاج التطبيقات قيد التشغيل إلى إعادة التشغيل لتطبيق التحديث. حدد ما تريد إعادة تشغيله أدناه أو انقر فوق إعادة تشغيل الكل.",
             ja: "更新を適用するには、実行中のアプリ {count} 件の再起動が必要です。下で選択するか「すべて再起動」を押してください。",
             pt: "{count} apps em execução precisam reiniciar para aplicar a atualização. Escolha abaixo ou clique em Reiniciar tudo.",
             zh: "有 {count} 个正在运行的应用需要重启以应用更新。请在下方选择或点击“全部重启”。",
@@ -216,7 +216,7 @@ unsafe fn draw_txt(dc: HDC, s: &str, b: Box4, size: f32, wt: i32, color: u32, fl
     SetTextColor(dc, color);
     SetBkMode(dc, TRANSPARENT as i32);
     let mut r = RECT { left: px(b[0]), top: px(b[1]), right: px(b[2]), bottom: px(b[3]) };
-    DrawTextW(dc, wide(s).as_ptr(), -1, &mut r, flags | DT_NOPREFIX);
+    DrawTextW(dc, wide(s).as_ptr(), -1, &mut r, flags | DT_NOPREFIX | winrust_common::rtl_reading_flags(s));
     SelectObject(dc, of);
     DeleteObject(f);
 }
@@ -274,7 +274,7 @@ unsafe fn paint(hwnd: HWND) {
 
     let title = if is_demo { "WinRust Updater (Demo)" } else { "WinRust Updater" };
     draw_txt(mem, title, [24.0, 12.0, UW_W - 24.0, 38.0], 19.0, 600, TEXT, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
-    let ver_line = tf!("Установлена версия {} · Проверка: {}", "Installed {} · Last check: {}", ja: "インストール済み {} · 最終確認: {}", pt: "Instalado {} · Última verificação: {}", zh: "已安装 {} · 上次检查：{}", es: "Instalado {} · Última comprobación: {}", de: "Installiert {} · Letzte Prüfung: {}", fr: "Installé {} · Dernière vérification : {}", tr: "Kurulu {} · Son denetim: {}", tw: "已安裝 {} · 上次檢查：{}", ko: "설치됨 {} · 마지막 확인: {}", uk: "Встановлена версія {} · Перевірка: {}", update::tracked_version(), fmt_age(checked));
+    let ver_line = tf!("Установлена версия {} · Проверка: {}", "Installed {} · Last check: {}", ar: "تم تثبيت {} · آخر فحص: {}", ja: "インストール済み {} · 最終確認: {}", pt: "Instalado {} · Última verificação: {}", zh: "已安装 {} · 上次检查：{}", es: "Instalado {} · Última comprobación: {}", de: "Installiert {} · Letzte Prüfung: {}", fr: "Installé {} · Dernière vérification : {}", tr: "Kurulu {} · Son denetim: {}", tw: "已安裝 {} · 上次檢查：{}", ko: "설치됨 {} · 마지막 확인: {}", uk: "Встановлена версія {} · Перевірка: {}", update::tracked_version(), fmt_age(checked));
     draw_txt(mem, &ver_line, [24.0, 38.0, UW_W - 24.0, 58.0], 12.0, 400, DIM, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
 
     // Status banner (2-line wrapped): red on error, amber when apps need restart, green on update available
@@ -295,8 +295,8 @@ unsafe fn paint(hwnd: HWND) {
     let auto_bg = if hover == Some(ID_AUTO) { lerp(PANEL, TEXT, 0.04) } else { PANEL };
     let ab = row_auto();
     round_box(g, ab, 6.0, auto_bg, BORDER);
-    draw_txt(mem, t!("Автопроверка обновлений", "Automatic background checks", ja: "バックグラウンド自動確認", pt: "Verificação automática", zh: "后台自动检查", es: "Comprobación automática en segundo plano", de: "Automatische Hintergrundprüfung", fr: "Vérifications automatiques en arrière-plan", tr: "Arka planda otomatik denetim", tw: "背景自動檢查", ko: "백그라운드 자동 확인", uk: "Автоматична перевірка оновлень"), [36.0, ab[1] + 4.0, UW_W - 92.0, ab[1] + 24.0], 13.0, 600, TEXT, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
-    draw_txt(mem, t!("При запуске и каждый час, когда есть интернет (без значка в трее)", "At boot and hourly when online (no tray icon)", ja: "起動時とオンライン時に 1 時間ごと (トレイなし)", pt: "Ao iniciar e a cada hora quando online (sem ícone na bandeja)", zh: "启动时及联网后每小时检查（无托盘图标）", es: "Al iniciar y cada hora con conexión (sin icono en la bandeja)", de: "Beim Start und stündlich bei Verbindung (kein Tray-Symbol)", fr: "Au démarrage et toutes les heures en ligne (sans icône)", tr: "Açılışta ve çevrimiçiyken saatlik (tepsi simgesi yok)", tw: "開機時及連線後每小時檢查（無系統匣圖示）", ko: "부팅 시 및 온라인 상태일 때 매시간 (트레이 아이콘 없음)", uk: "Під час запуску та щогодини, коли є інтернет (без значка в треї)"), [36.0, ab[1] + 22.0, UW_W - 92.0, ab[1] + 41.0], 11.5, 400, DIM, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+    draw_txt(mem, t!("Автопроверка обновлений", "Automatic background checks", ar: "فحص الخلفية التلقائي", ja: "バックグラウンド自動確認", pt: "Verificação automática", zh: "后台自动检查", es: "Comprobación automática en segundo plano", de: "Automatische Hintergrundprüfung", fr: "Vérifications automatiques en arrière-plan", tr: "Arka planda otomatik denetim", tw: "背景自動檢查", ko: "백그라운드 자동 확인", uk: "Автоматична перевірка оновлень"), [36.0, ab[1] + 4.0, UW_W - 92.0, ab[1] + 24.0], 13.0, 600, TEXT, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+    draw_txt(mem, t!("При запуске и каждый час, когда есть интернет (без значка в трее)", "At boot and hourly when online (no tray icon)", ar: "عند التمهيد وكل ساعة عند الاتصال بالإنترنت (بدون أيقونة صينية)", ja: "起動時とオンライン時に 1 時間ごと (トレイなし)", pt: "Ao iniciar e a cada hora quando online (sem ícone na bandeja)", zh: "启动时及联网后每小时检查（无托盘图标）", es: "Al iniciar y cada hora con conexión (sin icono en la bandeja)", de: "Beim Start und stündlich bei Verbindung (kein Tray-Symbol)", fr: "Au démarrage et toutes les heures en ligne (sans icône)", tr: "Açılışta ve çevrimiçiyken saatlik (tepsi simgesi yok)", tw: "開機時及連線後每小時檢查（無系統匣圖示）", ko: "부팅 시 및 온라인 상태일 때 매시간 (트레이 아이콘 없음)", uk: "Під час запуску та щогодини, коли є інтернет (без значка в треї)"), [36.0, ab[1] + 22.0, UW_W - 92.0, ab[1] + 41.0], 11.5, 400, DIM, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
     let tr = [UW_W - 76.0, ab[1] + 13.0, UW_W - 36.0, ab[1] + 31.0];
     round_box(g, tr, 9.0, if auto_on { ACCENT } else { rgb(70, 70, 70) }, if auto_on { ACCENT } else { BORDER });
     let kx = if auto_on { tr[2] - 11.0 } else { tr[0] + 11.0 };
@@ -306,8 +306,8 @@ unsafe fn paint(hwnd: HWND) {
     let notify_bg = if hover == Some(ID_NOTIFY) { lerp(PANEL, TEXT, 0.04) } else { PANEL };
     let nb = row_notify();
     round_box(g, nb, 6.0, notify_bg, BORDER);
-    draw_txt(mem, t!("Только уведомлять (спрашивать перед установкой)", "Notify only (ask before installing)", ja: "通知のみ (インストール前に確認)", pt: "Apenas notificar (perguntar antes de instalar)", zh: "仅通知（安装前询问）", es: "Solo notificar (preguntar antes de instalar)", de: "Nur benachrichtigen (vor Installation fragen)", fr: "Notifier seulement (demander avant d’installer)", tr: "Yalnızca bildir (yüklemeden önce sor)", tw: "僅通知（安裝前詢問）", ko: "알림만 표시 (설치 전 확인)", uk: "Лише сповіщати (питати перед встановленням)"), [36.0, nb[1] + 4.0, UW_W - 92.0, nb[1] + 24.0], 13.0, 600, TEXT, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
-    draw_txt(mem, t!("Показывать уведомление вместо тихой автоустановки", "Show an update notification instead of installing silently", ja: "自動インストールせず通知を表示します", pt: "Mostrar notificação em vez de instalar silenciosamente", zh: "显示更新通知而不是静默自动安装", es: "Mostrar una notificación en lugar de instalar en silencio", de: "Benachrichtigung anzeigen statt still zu installieren", fr: "Afficher une notification au lieu d’installer silencieusement", tr: "Sessizce yüklemek yerine güncelleme bildirimi göster", tw: "顯示更新通知而非靜默自動安裝", ko: "자동 설치 대신 업데이트 알림 표시", uk: "Показувати сповіщення замість тихого автовстановлення"), [36.0, nb[1] + 22.0, UW_W - 92.0, nb[1] + 41.0], 11.5, 400, DIM, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+    draw_txt(mem, t!("Только уведомлять (спрашивать перед установкой)", "Notify only (ask before installing)", ar: "إعلام فقط (اسأل قبل التثبيت)", ja: "通知のみ (インストール前に確認)", pt: "Apenas notificar (perguntar antes de instalar)", zh: "仅通知（安装前询问）", es: "Solo notificar (preguntar antes de instalar)", de: "Nur benachrichtigen (vor Installation fragen)", fr: "Notifier seulement (demander avant d’installer)", tr: "Yalnızca bildir (yüklemeden önce sor)", tw: "僅通知（安裝前詢問）", ko: "알림만 표시 (설치 전 확인)", uk: "Лише сповіщати (питати перед встановленням)"), [36.0, nb[1] + 4.0, UW_W - 92.0, nb[1] + 24.0], 13.0, 600, TEXT, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+    draw_txt(mem, t!("Показывать уведомление вместо тихой автоустановки", "Show an update notification instead of installing silently", ar: "إظهار إشعار التحديث بدلاً من التثبيت بصمت", ja: "自動インストールせず通知を表示します", pt: "Mostrar notificação em vez de instalar silenciosamente", zh: "显示更新通知而不是静默自动安装", es: "Mostrar una notificación en lugar de instalar en silencio", de: "Benachrichtigung anzeigen statt still zu installieren", fr: "Afficher une notification au lieu d’installer silencieusement", tr: "Sessizce yüklemek yerine güncelleme bildirimi göster", tw: "顯示更新通知而非靜默自動安裝", ko: "자동 설치 대신 업데이트 알림 표시", uk: "Показувати сповіщення замість тихого автовстановлення"), [36.0, nb[1] + 22.0, UW_W - 92.0, nb[1] + 41.0], 11.5, 400, DIM, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
     let ntr = [UW_W - 76.0, nb[1] + 13.0, UW_W - 36.0, nb[1] + 31.0];
     round_box(g, ntr, 9.0, if notify_on { ACCENT } else { rgb(70, 70, 70) }, if notify_on { ACCENT } else { BORDER });
     let nkx = if notify_on { ntr[2] - 11.0 } else { ntr[0] + 11.0 };
@@ -328,9 +328,9 @@ unsafe fn paint(hwnd: HWND) {
         }
     } else {
         let sec_title = if restart_mode {
-            t!("Компоненты — отметьте, какие перезапустить", "Installed components — select apps to restart", ja: "コンポーネント — 再起動するアプリを選択", pt: "Componentes — escolha quais reiniciar", zh: "已安装组件 — 选择要重启的应用", es: "Componentes instalados — elige cuáles reiniciar", de: "Installierte Komponenten — Apps zum Neustart wählen", fr: "Composants installés — choisissez les applications à redémarrer", tr: "Kurulu bileşenler — yeniden başlatılacakları seçin", tw: "已安裝元件 — 選擇要重新啟動的應用程式", ko: "설치된 구성 요소 — 다시 시작할 앱 선택", uk: "Компоненти — виберіть, які перезапустити")
+            t!("Компоненты — отметьте, какие перезапустить", "Installed components — select apps to restart", ar: "المكونات المثبتة — حدد التطبيقات لإعادة تشغيلها", ja: "コンポーネント — 再起動するアプリを選択", pt: "Componentes — escolha quais reiniciar", zh: "已安装组件 — 选择要重启的应用", es: "Componentes instalados — elige cuáles reiniciar", de: "Installierte Komponenten — Apps zum Neustart wählen", fr: "Composants installés — choisissez les applications à redémarrer", tr: "Kurulu bileşenler — yeniden başlatılacakları seçin", tw: "已安裝元件 — 選擇要重新啟動的應用程式", ko: "설치된 구성 요소 — 다시 시작할 앱 선택", uk: "Компоненти — виберіть, які перезапустити")
         } else {
-            t!("Установленные компоненты", "Installed components", ja: "インストール済みコンポーネント", pt: "Componentes instalados", zh: "已安装组件", es: "Componentes instalados", de: "Installierte Komponenten", fr: "Composants installés", tr: "Kurulu bileşenler", tw: "已安裝元件", ko: "설치된 구성 요소", uk: "Встановлені компоненти")
+            t!("Установленные компоненты", "Installed components", ar: "المكونات المثبتة", ja: "インストール済みコンポーネント", pt: "Componentes instalados", zh: "已安装组件", es: "Componentes instalados", de: "Installierte Komponenten", fr: "Composants installés", tr: "Kurulu bileşenler", tw: "已安裝元件", ko: "설치된 구성 요소", uk: "Встановлені компоненти")
         };
         draw_txt(mem, sec_title, [24.0, 224.0, UW_W - 24.0, 246.0], 12.5, 600, if restart_mode { WARN_AMBER } else { DIM }, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
     }
@@ -339,7 +339,7 @@ unsafe fn paint(hwnd: HWND) {
     let lb = list_box(prog_active);
     round_box(g, lb, 6.0, PANEL, BORDER);
     if components.is_empty() {
-        draw_txt(mem, t!("Компоненты WinRust не найдены", "No WinRust components installed", ja: "WinRust コンポーネントが見つかりません", pt: "Nenhum componente instalado", zh: "未找到已安装的 WinRust 组件", es: "No hay componentes de WinRust instalados", de: "Keine WinRust-Komponenten installiert", fr: "Aucun composant WinRust installé", tr: "Kurulu WinRust bileşeni yok", tw: "找不到已安裝的 WinRust 元件", ko: "설치된 WinRust 구성 요소가 없습니다", uk: "Компоненти WinRust не знайдено"), [36.0, lb[1] + 10.0, UW_W - 36.0, lb[1] + 38.0], 13.0, 400, DIM, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+        draw_txt(mem, t!("Компоненты WinRust не найдены", "No WinRust components installed", ar: "لم يتم تثبيت مكونات WinRust", ja: "WinRust コンポーネントが見つかりません", pt: "Nenhum componente instalado", zh: "未找到已安装的 WinRust 组件", es: "No hay componentes de WinRust instalados", de: "Keine WinRust-Komponenten installiert", fr: "Aucun composant WinRust installé", tr: "Kurulu WinRust bileşeni yok", tw: "找不到已安裝的 WinRust 元件", ko: "설치된 WinRust 구성 요소가 없습니다", uk: "Компоненти WinRust не знайдено"), [36.0, lb[1] + 10.0, UW_W - 36.0, lb[1] + 38.0], 13.0, 400, DIM, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
     } else {
         let rh = row_h();
         let max_rows = max_visible_rows(prog_active);
@@ -367,14 +367,14 @@ unsafe fn paint(hwnd: HWND) {
             };
             draw_txt(mem, label, [label_x, y0, UW_W - 180.0, y0 + rh], 12.0, 400, TEXT, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
             let (badge, badge_color) = match rs {
-                Some(RowBadge::Updating) => (t!("Обновление…", "Updating…", ja: "更新中…", pt: "Atualizando…", zh: "正在更新…", es: "Actualizando…", de: "Wird aktualisiert…", fr: "Mise à jour…", tr: "Güncelleniyor…", tw: "正在更新…", ko: "업데이트 중…", uk: "Оновлення…"), DIM),
-                Some(RowBadge::Waiting) => (t!("Ожидание", "Waiting", ja: "待機中", pt: "Aguardando", zh: "等待中", es: "En espera", de: "Wartend", fr: "En attente", tr: "Bekliyor", tw: "等待中", ko: "대기 중", uk: "Очікування"), DIM),
-                Some(RowBadge::Updated) => (t!("Обновлено", "Updated", ja: "更新済み", pt: "Atualizado", zh: "已更新", es: "Actualizado", de: "Aktualisiert", fr: "Mis à jour", tr: "Güncellendi", tw: "已更新", ko: "업데이트됨", uk: "Оновлено"), GOOD),
-                Some(RowBadge::Restarted) => (t!("Перезапущено", "Restarted", ja: "再起動済み", pt: "Reiniciado", zh: "已重启", es: "Reiniciado", de: "Neu gestartet", fr: "Redémarré", tr: "Yeniden başlatıldı", tw: "已重新啟動", ko: "다시 시작됨", uk: "Перезапущено"), GOOD),
-                Some(RowBadge::Failed) => (t!("Ошибка", "Failed", ja: "失敗", pt: "Falhou", zh: "失败", es: "Error", de: "Fehlgeschlagen", fr: "Échec", tr: "Başarısız", tw: "失敗", ko: "실패", uk: "Помилка"), BAD),
-                None if needs_r => (t!("Нужен перезапуск", "Restart needed", ja: "再起動が必要", pt: "Reinício necessário", zh: "需要重启", es: "Reinicio necesario", de: "Neustart erforderlich", fr: "Redémarrage requis", tr: "Yeniden başlatma gerekli", tw: "需要重新啟動", ko: "다시 시작 필요", uk: "Потрібен перезапуск"), WARN_AMBER),
-                None if latest.is_some() => (t!("Есть обновление", "Update available", ja: "更新あり", pt: "Atualização", zh: "有更新", es: "Actualización", de: "Update verfügbar", fr: "Mise à jour", tr: "Güncelleme var", tw: "有可用更新", ko: "업데이트 가능", uk: "Є оновлення"), GOOD),
-                None => (t!("Установлено", "Installed", ja: "インストール済み", pt: "Instalado", zh: "已安装", es: "Instalado", de: "Installiert", fr: "Installé", tr: "Yüklü", tw: "已安裝", ko: "설치됨", uk: "Встановлено"), DIM),
+                Some(RowBadge::Updating) => (t!("Обновление…", "Updating…", ar: "جارٍ التحديث…", ja: "更新中…", pt: "Atualizando…", zh: "正在更新…", es: "Actualizando…", de: "Wird aktualisiert…", fr: "Mise à jour…", tr: "Güncelleniyor…", tw: "正在更新…", ko: "업데이트 중…", uk: "Оновлення…"), DIM),
+                Some(RowBadge::Waiting) => (t!("Ожидание", "Waiting", ar: "في انتظار", ja: "待機中", pt: "Aguardando", zh: "等待中", es: "En espera", de: "Wartend", fr: "En attente", tr: "Bekliyor", tw: "等待中", ko: "대기 중", uk: "Очікування"), DIM),
+                Some(RowBadge::Updated) => (t!("Обновлено", "Updated", ar: "تم تحديث", ja: "更新済み", pt: "Atualizado", zh: "已更新", es: "Actualizado", de: "Aktualisiert", fr: "Mis à jour", tr: "Güncellendi", tw: "已更新", ko: "업데이트됨", uk: "Оновлено"), GOOD),
+                Some(RowBadge::Restarted) => (t!("Перезапущено", "Restarted", ar: "تمت إعادة تشغيل", ja: "再起動済み", pt: "Reiniciado", zh: "已重启", es: "Reiniciado", de: "Neu gestartet", fr: "Redémarré", tr: "Yeniden başlatıldı", tw: "已重新啟動", ko: "다시 시작됨", uk: "Перезапущено"), GOOD),
+                Some(RowBadge::Failed) => (t!("Ошибка", "Failed", ar: "فشل", ja: "失敗", pt: "Falhou", zh: "失败", es: "Error", de: "Fehlgeschlagen", fr: "Échec", tr: "Başarısız", tw: "失敗", ko: "실패", uk: "Помилка"), BAD),
+                None if needs_r => (t!("Нужен перезапуск", "Restart needed", ar: "يلزم إعادة تشغيل", ja: "再起動が必要", pt: "Reinício necessário", zh: "需要重启", es: "Reinicio necesario", de: "Neustart erforderlich", fr: "Redémarrage requis", tr: "Yeniden başlatma gerekli", tw: "需要重新啟動", ko: "다시 시작 필요", uk: "Потрібен перезапуск"), WARN_AMBER),
+                None if latest.is_some() => (t!("Есть обновление", "Update available", ar: "يتوفر تحديث", ja: "更新あり", pt: "Atualização", zh: "有更新", es: "Actualización", de: "Update verfügbar", fr: "Mise à jour", tr: "Güncelleme var", tw: "有可用更新", ko: "업데이트 가능", uk: "Є оновлення"), GOOD),
+                None => (t!("Установлено", "Installed", ar: "تم تثبيت", ja: "インストール済み", pt: "Instalado", zh: "已安装", es: "Instalado", de: "Installiert", fr: "Installé", tr: "Yüklü", tw: "已安裝", ko: "설치됨", uk: "Встановлено"), DIM),
             };
             draw_txt(mem, badge, [UW_W - 180.0, y0, UW_W - 38.0, y0 + rh], 11.5, 400, badge_color, DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
         }
@@ -384,26 +384,26 @@ unsafe fn paint(hwnd: HWND) {
     let cb = btn_check(restart_mode);
     let check_bg = if busy { rgb(48, 48, 48) } else if hover == Some(ID_CHECK) { lerp(PANEL, TEXT, 0.08) } else { PANEL };
     round_box(g, cb, 6.0, check_bg, BORDER);
-    draw_txt(mem, if busy { t!("Проверка…", "Working…", ja: "処理中…", pt: "Aguarde…", zh: "处理中…", es: "Procesando…", de: "Bitte warten…", fr: "En cours…", tr: "İşleniyor…", tw: "處理中…", ko: "처리 중…", uk: "Перевірка…") } else { t!("Проверить", "Check", ja: "確認", pt: "Verificar", zh: "检查更新", es: "Comprobar", de: "Prüfen", fr: "Vérifier", tr: "Denetle", tw: "檢查更新", ko: "확인", uk: "Перевірити") }, cb, 12.5, 600, if busy { DIM } else { TEXT }, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+    draw_txt(mem, if busy { t!("Проверка…", "Working…", ar: "العمل…", ja: "処理中…", pt: "Aguarde…", zh: "处理中…", es: "Procesando…", de: "Bitte warten…", fr: "En cours…", tr: "İşleniyor…", tw: "處理中…", ko: "처리 중…", uk: "Перевірка…") } else { t!("Проверить", "Check", ar: "فحص", ja: "確認", pt: "Verificar", zh: "检查更新", es: "Comprobar", de: "Prüfen", fr: "Vérifier", tr: "Denetle", tw: "檢查更新", ko: "확인", uk: "Перевірити") }, cb, 12.5, 600, if busy { DIM } else { TEXT }, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
 
     if restart_mode {
         let can_sel = !busy && sel_count > 0;
         let sb_rect = btn_restart_sel();
         let sel_bg = if !can_sel { rgb(48, 48, 48) } else if hover == Some(ID_RESTART_SEL) { lerp(PANEL, TEXT, 0.08) } else { PANEL };
         round_box(g, sb_rect, 6.0, sel_bg, if can_sel { WARN_AMBER } else { BORDER });
-        let sel_txt = tf!("Перезапустить ({sel_count})", "Restart selected ({sel_count})", ja: "選択を再起動 ({sel_count})", pt: "Reiniciar ({sel_count})", zh: "重启所选 ({sel_count})", es: "Reiniciar ({sel_count})", de: "Auswahl ({sel_count})", fr: "Redémarrer ({sel_count})", tr: "Seçileni ({sel_count})", tw: "重新啟動所選 ({sel_count})", ko: "선택 다시 시작 ({sel_count})", uk: "Перезапустити ({sel_count})");
+        let sel_txt = tf!("Перезапустить ({sel_count})", "Restart selected ({sel_count})", ar: "تم تحديد إعادة التشغيل  ({sel_count})", ja: "選択を再起動 ({sel_count})", pt: "Reiniciar ({sel_count})", zh: "重启所选 ({sel_count})", es: "Reiniciar ({sel_count})", de: "Auswahl ({sel_count})", fr: "Redémarrer ({sel_count})", tr: "Seçileni ({sel_count})", tw: "重新啟動所選 ({sel_count})", ko: "선택 다시 시작 ({sel_count})", uk: "Перезапустити ({sel_count})");
         draw_txt(mem, &sel_txt, sb_rect, 12.0, 600, if can_sel { WARN_AMBER } else { DIM }, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
 
         let can_all = !busy;
         let ab_rect = btn_restart_all();
         let all_bg = if !can_all { rgb(48, 48, 48) } else if hover == Some(ID_RESTART_ALL) { lerp(ACCENT, TEXT, 0.14) } else { ACCENT };
         round_box(g, ab_rect, 6.0, all_bg, if can_all { all_bg } else { BORDER });
-        draw_txt(mem, t!("Перезапустить все", "Restart all", ja: "すべて再起動", pt: "Reiniciar tudo", zh: "全部重启", es: "Reiniciar todo", de: "Alle neu starten", fr: "Tout redémarrer", tr: "Tümünü başlat", tw: "全部重新啟動", ko: "모두 다시 시작", uk: "Перезапустити всі"), ab_rect, 12.0, 600, if can_all { rgb(20, 20, 20) } else { DIM }, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+        draw_txt(mem, t!("Перезапустить все", "Restart all", ar: "أعد تشغيل الكل", ja: "すべて再起動", pt: "Reiniciar tudo", zh: "全部重启", es: "Reiniciar todo", de: "Alle neu starten", fr: "Tout redémarrer", tr: "Tümünü başlat", tw: "全部重新啟動", ko: "모두 다시 시작", uk: "Перезапустити всі"), ab_rect, 12.0, 600, if can_all { rgb(20, 20, 20) } else { DIM }, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
     } else {
         let can_upd = !busy && latest.is_some();
         let upd_bg = if !can_upd { rgb(48, 48, 48) } else if hover == Some(ID_UPDATE) { lerp(ACCENT, TEXT, 0.14) } else { ACCENT };
         round_box(g, btn_update(), 6.0, upd_bg, if can_upd { upd_bg } else { BORDER });
-        draw_txt(mem, t!("Обновить", "Update now", ja: "今すぐ更新", pt: "Atualizar", zh: "立即更新", es: "Actualizar", de: "Aktualisieren", fr: "Mettre à jour", tr: "Şimdi güncelle", tw: "立即更新", ko: "지금 업데이트", uk: "Оновити"), btn_update(), 13.0, 600, if can_upd { rgb(20, 20, 20) } else { DIM }, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+        draw_txt(mem, t!("Обновить", "Update now", ar: "قم بالتحديث الآن", ja: "今すぐ更新", pt: "Atualizar", zh: "立即更新", es: "Actualizar", de: "Aktualisieren", fr: "Mettre à jour", tr: "Şimdi güncelle", tw: "立即更新", ko: "지금 업데이트", uk: "Оновити"), btn_update(), 13.0, 600, if can_upd { rgb(20, 20, 20) } else { DIM }, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
     }
 
     GdipDeleteGraphics(g);
@@ -435,7 +435,7 @@ fn spawn_check(hwnd: HWND, st: Arc<Mutex<State>>) {
     s.has_error = false;
     s.prog_active = false;
     s.row_state.clear();
-    s.status = t!("Проверка обновлений…", "Checking for updates…", ja: "更新を確認中…", pt: "Verificando atualizações…", zh: "正在检查更新…", es: "Buscando actualizaciones…", de: "Nach Updates wird gesucht…", fr: "Recherche de mises à jour…", tr: "Güncellemeler denetleniyor…", tw: "正在檢查更新…", ko: "업데이트 확인 중…", uk: "Перевірка оновлень…").into();
+    s.status = t!("Проверка обновлений…", "Checking for updates…", ar: "جارٍ التحقق من وجود تحديثات...", ja: "更新を確認中…", pt: "Verificando atualizações…", zh: "正在检查更新…", es: "Buscando actualizaciones…", de: "Nach Updates wird gesucht…", fr: "Recherche de mises à jour…", tr: "Güncellemeler denetleniyor…", tw: "正在檢查更新…", ko: "업데이트 확인 중…", uk: "Перевірка оновлень…").into();
     drop(s);
     let h = hwnd as isize;
     unsafe { InvalidateRect(hwnd, null(), 0) };
@@ -453,7 +453,7 @@ fn spawn_check(hwnd: HWND, st: Arc<Mutex<State>>) {
             Ok(Some(v)) => {
                 s.has_error = false;
                 s.latest = Some(v.clone());
-                s.status = tf!("Доступно обновление: {v}", "Update available: {v}", ja: "利用可能な更新: {v}", pt: "Atualização disponível: {v}", zh: "有可用更新：{v}", es: "Actualización disponible: {v}", de: "Update verfügbar: {v}", fr: "Mise à jour disponible : {v}", tr: "Güncelleme mevcut: {v}", tw: "有可用更新：{v}", ko: "업데이트 가능: {v}", uk: "Доступне оновлення: {v}");
+                s.status = tf!("Доступно обновление: {v}", "Update available: {v}", ar: "التحديث متاح : {v}", ja: "利用可能な更新: {v}", pt: "Atualização disponível: {v}", zh: "有可用更新：{v}", es: "Actualización disponible: {v}", de: "Update verfügbar: {v}", fr: "Mise à jour disponible : {v}", tr: "Güncelleme mevcut: {v}", tw: "有可用更新：{v}", ko: "업데이트 가능: {v}", uk: "Доступне оновлення: {v}");
             }
             Ok(None) if !s.restart_needed.is_empty() => {
                 s.has_error = false;
@@ -463,7 +463,7 @@ fn spawn_check(hwnd: HWND, st: Arc<Mutex<State>>) {
             Ok(None) => {
                 s.has_error = false;
                 s.latest = None;
-                s.status = t!("Установлена последняя версия", "Everything is up to date", ja: "最新バージョンです", pt: "Tudo atualizado", zh: "已是最新版本", es: "Todo está actualizado", de: "Alles auf dem neuesten Stand", fr: "Tout est à jour", tr: "Her şey güncel", tw: "已是最新版本", ko: "최신 버전입니다", uk: "Усе оновлено до останньої версії").into();
+                s.status = t!("Установлена последняя версия", "Everything is up to date", ar: "كل شيء محدث", ja: "最新バージョンです", pt: "Tudo atualizado", zh: "已是最新版本", es: "Todo está actualizado", de: "Alles auf dem neuesten Stand", fr: "Tout est à jour", tr: "Her şey güncel", tw: "已是最新版本", ko: "최신 버전입니다", uk: "Усе оновлено до останньої версії").into();
             }
             Err(e) => {
                 s.has_error = true;
@@ -488,8 +488,8 @@ fn spawn_demo_apply(hwnd: HWND, st: Arc<Mutex<State>>, version: String) {
     for &(id, _) in &comps {
         s.row_state.insert(id, RowBadge::Waiting);
     }
-    s.prog_label = tf!("Обновление до {version}…", "Updating to {version}…", ja: "{version} に更新中…", pt: "Atualizando para {version}…", zh: "正在更新到 {version}…", es: "Actualizando a {version}…", de: "Wird auf {version} aktualisiert…", fr: "Mise à jour vers {version}…", tr: "{version} sürümüne güncelleniyor…", tw: "正在更新至 {version}…", ko: "{version}(으)로 업데이트 중…", uk: "Оновлення до {version}…");
-    s.status = tf!("Демо-обновление до {version}…", "Demo: updating to {version}…", ja: "デモ: {version} に更新中…", pt: "Demo: atualizando para {version}…", zh: "演示：正在更新到 {version}…", tw: "示範：正在更新至 {version}…", uk: "Демооновлення до {version}…");
+    s.prog_label = tf!("Обновление до {version}…", "Updating to {version}…", ar: "جارٍ التحديث إلى {version}...", ja: "{version} に更新中…", pt: "Atualizando para {version}…", zh: "正在更新到 {version}…", es: "Actualizando a {version}…", de: "Wird auf {version} aktualisiert…", fr: "Mise à jour vers {version}…", tr: "{version} sürümüne güncelleniyor…", tw: "正在更新至 {version}…", ko: "{version}(으)로 업데이트 중…", uk: "Оновлення до {version}…");
+    s.status = tf!("Демо-обновление до {version}…", "Demo: updating to {version}…", ar: "العرض التوضيحي لـ : التحديث إلى {version}...", ja: "デモ: {version} に更新中…", pt: "Demo: atualizando para {version}…", zh: "演示：正在更新到 {version}…", tw: "示範：正在更新至 {version}…", uk: "Демооновлення до {version}…");
     drop(s);
     let h = hwnd as isize;
     post(h);
@@ -499,7 +499,7 @@ fn spawn_demo_apply(hwnd: HWND, st: Arc<Mutex<State>>, version: String) {
             {
                 let mut s = st.lock().unwrap();
                 s.row_state.insert(id, RowBadge::Updating);
-                s.prog_label = tf!("Обновление: {label} ({} / {total})", "Updating: {label}  ({} / {total})", ja: "更新中: {label} ({} / {total})", pt: "Atualizando: {label} ({} / {total})", zh: "正在更新：{label} ({} / {total})", es: "Actualizando: {label} ({} / {total})", de: "Wird aktualisiert: {label} ({} / {total})", fr: "Mise à jour : {label} ({} / {total})", tr: "Güncelleniyor: {label} ({} / {total})", tw: "正在更新：{label} ({} / {total})", ko: "업데이트 중: {label} ({} / {total})", uk: "Оновлення: {label} ({} / {total})", idx + 1);
+                s.prog_label = tf!("Обновление: {label} ({} / {total})", "Updating: {label}  ({} / {total})", ar: "تحديث : {label} ({} / {total})", ja: "更新中: {label} ({} / {total})", pt: "Atualizando: {label} ({} / {total})", zh: "正在更新：{label} ({} / {total})", es: "Actualizando: {label} ({} / {total})", de: "Wird aktualisiert: {label} ({} / {total})", fr: "Mise à jour : {label} ({} / {total})", tr: "Güncelleniyor: {label} ({} / {total})", tw: "正在更新：{label} ({} / {total})", ko: "업데이트 중: {label} ({} / {total})", uk: "Оновлення: {label} ({} / {total})", idx + 1);
                 s.prog_pct = (((idx * 100) + 50) / total).min(99) as u8;
             }
             post(h);
@@ -520,7 +520,7 @@ fn spawn_demo_apply(hwnd: HWND, st: Arc<Mutex<State>>, version: String) {
         let demo_stale: HashSet<&'static str> = comps.iter().map(|&(id, _)| id).collect();
         apply_restart_state(&mut s, demo_stale);
         s.status = if s.restart_needed.is_empty() {
-            tf!("Демо завершено ({version})", "Demo complete ({version}) — nothing changed on disk", tw: "示範完成 ({version}) — 磁碟未變更", uk: "Демо завершено ({version}) — на диску нічого не змінено")
+            tf!("Демо завершено ({version})", "Demo complete ({version}) — nothing changed on disk", ar: "اكتمل العرض التجريبي لـ  ({version}) - لم يتغير شيء على القرص", tw: "示範完成 ({version}) — 磁碟未變更", uk: "Демо завершено ({version}) — на диску нічого не змінено")
         } else {
             restart_banner(s.restart_needed.len())
         };
@@ -546,7 +546,7 @@ fn spawn_apply(hwnd: HWND, st: Arc<Mutex<State>>, version: String) {
     for &(id, _) in &comps {
         s.row_state.insert(id, RowBadge::Waiting);
     }
-    s.prog_label = tf!("Обновление до {version}…", "Updating to {version}…", ja: "{version} に更新中…", pt: "Atualizando para {version}…", zh: "正在更新到 {version}…", es: "Actualizando a {version}…", de: "Wird auf {version} aktualisiert…", fr: "Mise à jour vers {version}…", tr: "{version} sürümüne güncelleniyor…", tw: "正在更新至 {version}…", ko: "{version}(으)로 업데이트 중…", uk: "Оновлення до {version}…");
+    s.prog_label = tf!("Обновление до {version}…", "Updating to {version}…", ar: "جارٍ التحديث إلى {version}...", ja: "{version} に更新中…", pt: "Atualizando para {version}…", zh: "正在更新到 {version}…", es: "Actualizando a {version}…", de: "Wird auf {version} aktualisiert…", fr: "Mise à jour vers {version}…", tr: "{version} sürümüne güncelleniyor…", tw: "正在更新至 {version}…", ko: "{version}(으)로 업데이트 중…", uk: "Оновлення до {version}…");
     s.status = s.prog_label.clone();
     drop(s);
     let h = hwnd as isize;
@@ -578,7 +578,7 @@ fn spawn_apply(hwnd: HWND, st: Arc<Mutex<State>>, version: String) {
                 cur_idx = target_idx;
             }
             s.row_state.insert(id, RowBadge::Updating);
-            s.prog_label = tf!("Обновление: {label} ({} / {total})", "Updating: {label}  ({} / {total})", ja: "更新中: {label} ({} / {total})", pt: "Atualizando: {label} ({} / {total})", zh: "正在更新：{label} ({} / {total})", es: "Actualizando: {label} ({} / {total})", de: "Wird aktualisiert: {label} ({} / {total})", fr: "Mise à jour : {label} ({} / {total})", tr: "Güncelleniyor: {label} ({} / {total})", tw: "正在更新：{label} ({} / {total})", ko: "업데이트 중: {label} ({} / {total})", uk: "Оновлення: {label} ({} / {total})", target_idx + 1);
+            s.prog_label = tf!("Обновление: {label} ({} / {total})", "Updating: {label}  ({} / {total})", ar: "تحديث : {label} ({} / {total})", ja: "更新中: {label} ({} / {total})", pt: "Atualizando: {label} ({} / {total})", zh: "正在更新：{label} ({} / {total})", es: "Actualizando: {label} ({} / {total})", de: "Wird aktualisiert: {label} ({} / {total})", fr: "Mise à jour : {label} ({} / {total})", tr: "Güncelleniyor: {label} ({} / {total})", tw: "正在更新：{label} ({} / {total})", ko: "업데이트 중: {label} ({} / {total})", uk: "Оновлення: {label} ({} / {total})", target_idx + 1);
             drop(s);
             post(h);
         }
@@ -611,7 +611,7 @@ fn spawn_apply(hwnd: HWND, st: Arc<Mutex<State>>, version: String) {
                     for &(id, _) in &s.components.clone() {
                         s.row_state.insert(id, RowBadge::Updated);
                     }
-                    s.status = if m.is_empty() { t!("Обновление завершено", "Update complete", ja: "更新が完了しました", pt: "Atualização concluída", zh: "更新完成", es: "Actualización completada", de: "Update abgeschlossen", fr: "Mise à jour terminée", tr: "Güncelleme tamamlandı", tw: "更新完成", ko: "업데이트 완료", uk: "Оновлення завершено").into() } else { m };
+                    s.status = if m.is_empty() { t!("Обновление завершено", "Update complete", ar: "اكتمل تحديث", ja: "更新が完了しました", pt: "Atualização concluída", zh: "更新完成", es: "Actualización completada", de: "Update abgeschlossen", fr: "Mise à jour terminée", tr: "Güncelleme tamamlandı", tw: "更新完成", ko: "업데이트 완료", uk: "Оновлення завершено").into() } else { m };
                 }
             }
             Err(e) => {
@@ -649,7 +649,7 @@ fn spawn_restart(hwnd: HWND, st: Arc<Mutex<State>>, all: bool) {
         s.has_error = false;
         s.prog_active = true;
         s.prog_pct = 10;
-        s.prog_label = t!("Перезапуск приложений…", "Restarting apps…", ja: "アプリを再起動中…", pt: "Reiniciando apps…", zh: "正在重启应用…", es: "Reiniciando aplicaciones…", de: "Apps werden neu gestartet…", fr: "Redémarrage des applications…", tr: "Uygulamalar yeniden başlatılıyor…", tw: "正在重新啟動應用程式…", ko: "앱 다시 시작 중…", uk: "Перезапуск програм…").into();
+        s.prog_label = t!("Перезапуск приложений…", "Restarting apps…", ar: "جارٍ إعادة تشغيل التطبيقات...", ja: "アプリを再起動中…", pt: "Reiniciando apps…", zh: "正在重启应用…", es: "Reiniciando aplicaciones…", de: "Apps werden neu gestartet…", fr: "Redémarrage des applications…", tr: "Uygulamalar yeniden başlatılıyor…", tw: "正在重新啟動應用程式…", ko: "앱 다시 시작 중…", uk: "Перезапуск програм…").into();
         s.status = s.prog_label.clone();
         for &(id, _) in &targets {
             s.row_state.insert(id, RowBadge::Waiting);
@@ -667,7 +667,7 @@ fn spawn_restart(hwnd: HWND, st: Arc<Mutex<State>>, all: bool) {
                 {
                     let mut s = st.lock().unwrap();
                     s.row_state.insert(id, RowBadge::Updating);
-                    s.prog_label = tf!("Перезапуск: {label} ({} / {total})", "Restarting: {label}  ({} / {total})", ja: "再起動中: {label} ({} / {total})", pt: "Reiniciando: {label} ({} / {total})", zh: "正在重启：{label} ({} / {total})", es: "Reiniciando: {label} ({} / {total})", de: "Wird neu gestartet: {label} ({} / {total})", fr: "Redémarrage : {label} ({} / {total})", tr: "Yeniden başlatılıyor: {label} ({} / {total})", tw: "正在重新啟動：{label} ({} / {total})", ko: "다시 시작 중: {label} ({} / {total})", uk: "Перезапуск: {label} ({} / {total})", idx + 1);
+                    s.prog_label = tf!("Перезапуск: {label} ({} / {total})", "Restarting: {label}  ({} / {total})", ar: "إعادة التشغيل : {label} ({} / {total})", ja: "再起動中: {label} ({} / {total})", pt: "Reiniciando: {label} ({} / {total})", zh: "正在重启：{label} ({} / {total})", es: "Reiniciando: {label} ({} / {total})", de: "Wird neu gestartet: {label} ({} / {total})", fr: "Redémarrage : {label} ({} / {total})", tr: "Yeniden başlatılıyor: {label} ({} / {total})", tw: "正在重新啟動：{label} ({} / {total})", ko: "다시 시작 중: {label} ({} / {total})", uk: "Перезапуск: {label} ({} / {total})", idx + 1);
                     s.prog_pct = (((idx * 100) + 50) / total).min(99) as u8;
                 }
                 post(h);
@@ -684,7 +684,7 @@ fn spawn_restart(hwnd: HWND, st: Arc<Mutex<State>>, all: bool) {
             s.busy = false;
             s.prog_active = false;
             s.status = if s.restart_needed.is_empty() {
-                t!("Демо: все обновлённые приложения перезапущены.", "Demo: all updated apps restarted.", tw: "示範：所有已更新的應用程式均已重新啟動。", uk: "Демо: усі оновлені програми перезапущено.").into()
+                t!("Демо: все обновлённые приложения перезапущены.", "Demo: all updated apps restarted.", ar: "عرض : تمت إعادة تشغيل جميع التطبيقات المحدثة.", tw: "示範：所有已更新的應用程式均已重新啟動。", uk: "Демо: усі оновлені програми перезапущено.").into()
             } else {
                 restart_banner(s.restart_needed.len())
             };
@@ -698,7 +698,7 @@ fn spawn_restart(hwnd: HWND, st: Arc<Mutex<State>>, all: bool) {
             {
                 let mut s = st.lock().unwrap();
                 s.row_state.insert(id, RowBadge::Updating);
-                s.prog_label = tf!("Перезапуск: {label} ({} / {total})", "Restarting: {label}  ({} / {total})", ja: "再起動中: {label} ({} / {total})", pt: "Reiniciando: {label} ({} / {total})", zh: "正在重启：{label} ({} / {total})", es: "Reiniciando: {label} ({} / {total})", de: "Wird neu gestartet: {label} ({} / {total})", fr: "Redémarrage : {label} ({} / {total})", tr: "Yeniden başlatılıyor: {label} ({} / {total})", tw: "正在重新啟動：{label} ({} / {total})", ko: "다시 시작 중: {label} ({} / {total})", uk: "Перезапуск: {label} ({} / {total})", idx + 1);
+                s.prog_label = tf!("Перезапуск: {label} ({} / {total})", "Restarting: {label}  ({} / {total})", ar: "إعادة التشغيل : {label} ({} / {total})", ja: "再起動中: {label} ({} / {total})", pt: "Reiniciando: {label} ({} / {total})", zh: "正在重启：{label} ({} / {total})", es: "Reiniciando: {label} ({} / {total})", de: "Wird neu gestartet: {label} ({} / {total})", fr: "Redémarrage : {label} ({} / {total})", tr: "Yeniden başlatılıyor: {label} ({} / {total})", tw: "正在重新啟動：{label} ({} / {total})", ko: "다시 시작 중: {label} ({} / {total})", uk: "Перезапуск: {label} ({} / {total})", idx + 1);
                 s.prog_pct = (((idx * 100) + 50) / total).min(99) as u8;
             }
             post(h);
@@ -731,7 +731,7 @@ fn spawn_restart(hwnd: HWND, st: Arc<Mutex<State>>, all: bool) {
             s.has_error = false;
             s.status = tf!(
                 "Готово — все обновлённые приложения перезапущены ({}).",
-                "Done — all updated apps restarted and are now running {}.",
+                "Done — all updated apps restarted and are now running {}.", ar: "تم  - تمت إعادة تشغيل جميع التطبيقات المحدثة وهي الآن تعمل بنظام {}.",
                 ja: "完了 — 更新されたアプリをすべて再起動しました ({})。",
                 pt: "Concluído — todos os apps atualizados foram reiniciados ({}).",
                 zh: "完成 — 所有已更新的应用已重启 ({})。",
@@ -831,9 +831,9 @@ fn localize_saved_note(note: &str) -> String {
     if note.is_empty() {
         String::new()
     } else if note == "Up to date" {
-        t!("Установлена последняя версия", "Everything is up to date", ja: "最新バージョンです", pt: "Tudo atualizado", zh: "已是最新版本", es: "Todo está actualizado", de: "Alles auf dem neuesten Stand", fr: "Tout est à jour", tr: "Her şey güncel", tw: "已是最新版本", ko: "최신 버전입니다", uk: "Усе оновлено до останньої версії").into()
+        t!("Установлена последняя версия", "Everything is up to date", ar: "كل شيء محدث", ja: "最新バージョンです", pt: "Tudo atualizado", zh: "已是最新版本", es: "Todo está actualizado", de: "Alles auf dem neuesten Stand", fr: "Tout est à jour", tr: "Her şey güncel", tw: "已是最新版本", ko: "최신 버전입니다", uk: "Усе оновлено до останньої версії").into()
     } else if let Some(v) = note.strip_prefix("Update available: ") {
-        tf!("Доступно обновление: {v}", "Update available: {v}", ja: "利用可能な更新: {v}", pt: "Atualização disponível: {v}", zh: "有可用更新：{v}", es: "Actualización disponible: {v}", de: "Update verfügbar: {v}", fr: "Mise à jour disponible : {v}", tr: "Güncelleme mevcut: {v}", tw: "有可用更新：{v}", ko: "업데이트 가능: {v}", uk: "Доступне оновлення: {v}")
+        tf!("Доступно обновление: {v}", "Update available: {v}", ar: "التحديث متاح : {v}", ja: "利用可能な更新: {v}", pt: "Atualização disponível: {v}", zh: "有可用更新：{v}", es: "Actualización disponible: {v}", de: "Update verfügbar: {v}", fr: "Mise à jour disponible : {v}", tr: "Güncelleme mevcut: {v}", tw: "有可用更新：{v}", ko: "업데이트 가능: {v}", uk: "Доступне оновлення: {v}")
     } else {
         note.to_string()
     }
@@ -858,7 +858,7 @@ pub(crate) fn run(#[cfg_attr(not(debug_assertions), allow(unused_variables))] de
     let stale = stale_components(&components);
     let restart_checked = stale.clone();
     #[cfg(debug_assertions)]
-    let demo_pair = demo.then(|| (Some("v0.8.8".into()), t!("Демо-режим — доступно обновление v0.8.8", "Demo mode — update available: v0.8.8 (click Update now to preview progress & restart)", tw: "示範模式 — 有可用更新：v0.8.8", uk: "Деморежим — доступне оновлення v0.8.8 (натисніть «Оновити» для перегляду)").into()));
+    let demo_pair = demo.then(|| (Some("v0.8.8".into()), t!("Демо-режим — доступно обновление v0.8.8", "Demo mode — update available: v0.8.8 (click Update now to preview progress & restart)", ar: "الوضع التجريبي  - التحديث متاح: الإصدار 0.8.8 (انقر فوق التحديث الآن لمعاينة التقدم وإعادة التشغيل)", tw: "示範模式 — 有可用更新：v0.8.8", uk: "Деморежим — доступне оновлення v0.8.8 (натисніть «Оновити» для перегляду)").into()));
     #[cfg(not(debug_assertions))]
     let demo_pair: Option<(Option<String>, String)> = None;
     let (init_latest, init_status) = if let Some(pair) = demo_pair {
@@ -868,9 +868,9 @@ pub(crate) fn run(#[cfg_attr(not(debug_assertions), allow(unused_variables))] de
     } else if !note.is_empty() {
         (latest, note)
     } else if let Some(v) = &latest {
-        (latest.clone(), tf!("Доступно обновление: {v}", "Update available: {v}", ja: "利用可能な更新: {v}", pt: "Atualização disponível: {v}", zh: "有可用更新：{v}", es: "Actualización disponible: {v}", de: "Update verfügbar: {v}", fr: "Mise à jour disponible : {v}", tr: "Güncelleme mevcut: {v}", tw: "有可用更新：{v}", ko: "업데이트 가능: {v}", uk: "Доступне оновлення: {v}"))
+        (latest.clone(), tf!("Доступно обновление: {v}", "Update available: {v}", ar: "التحديث متاح : {v}", ja: "利用可能な更新: {v}", pt: "Atualização disponível: {v}", zh: "有可用更新：{v}", es: "Actualización disponible: {v}", de: "Update verfügbar: {v}", fr: "Mise à jour disponible : {v}", tr: "Güncelleme mevcut: {v}", tw: "有可用更新：{v}", ko: "업데이트 가능: {v}", uk: "Доступне оновлення: {v}"))
     } else {
-        (latest, t!("Нажмите «Проверить», чтобы найти обновления", "Click Check to look for updates", ja: "「確認」をクリックして更新を探します", pt: "Clique em Verificar para buscar atualizações", zh: "点击「检查更新」查找更新", es: "Haz clic en Comprobar para buscar actualizaciones", de: "Auf „Prüfen“ klicken, um nach Updates zu suchen", fr: "Cliquez sur Vérifier pour rechercher des mises à jour", tr: "Güncellemeleri aramak için Denetle’ye tıklayın", tw: "點選「檢查更新」尋找更新", ko: "‘확인’을 클릭하여 업데이트 찾기", uk: "Натисніть «Перевірити», щоб знайти оновлення").into())
+        (latest, t!("Нажмите «Проверить», чтобы найти обновления", "Click Check to look for updates", ar: "انقر فوق \"فحص\" للبحث عن التحديثات", ja: "「確認」をクリックして更新を探します", pt: "Clique em Verificar para buscar atualizações", zh: "点击「检查更新」查找更新", es: "Haz clic en Comprobar para buscar actualizaciones", de: "Auf „Prüfen“ klicken, um nach Updates zu suchen", fr: "Cliquez sur Vérifier pour rechercher des mises à jour", tr: "Güncellemeleri aramak için Denetle’ye tıklayın", tw: "點選「檢查更新」尋找更新", ko: "‘확인’을 클릭하여 업데이트 찾기", uk: "Натисніть «Перевірити», щоб знайти оновлення").into())
     };
     let st = Arc::new(Mutex::new(State {
         #[cfg(debug_assertions)]

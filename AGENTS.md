@@ -67,7 +67,7 @@ Full build: `scripts\build-all.ps1`. Adding a plugin: `docs/agents/build-and-tes
   Put a new function in the module of its feature, not in `main.rs`. State used by one module lives in that module.
 - A long `match` arm of a window procedure or painter becomes its own function (`handlers.rs`, `pages.rs`).
 - Keep logic that needs no Windows call in small pure modules with tests (see `plugins/topbar/src/pinmatch.rs`, `fit.rs`).
-- User-visible texts go through `t!` / `tf!` (12 languages, see `common/AGENTS.md`).
+- User-visible texts go through `t!` / `tf!` (14 languages, see `common/AGENTS.md`).
 - Configurable shortcuts go through `common::shortcuts` (see `docs/agents/shortcuts.md`), not hardcoded VK checks.
 - `README*.md` and `ROADMAP*.md` exist in several languages: change them together.
 - Rust 1.85 MSRV (edition 2024): avoid post-1.85 syntax such as `if let ... && ...` let-chains (Rust 1.88); use nested `if` blocks.

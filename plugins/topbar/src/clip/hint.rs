@@ -53,8 +53,8 @@ unsafe extern "system" fn proc(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
             SetTextColor(dc, rgb(250, 251, 255));
             SetBkMode(dc, TRANSPARENT as i32);
             let label = if GetWindowLongPtrW(hw, GWLP_USERDATA) != 0 {
-                t!("Снимок сохранён", "Screenshot saved", ja: "スクリーンショットを保存しました", pt: "Captura de tela salva", zh: "截图已保存", cs: "Snímek obrazovky uložen", es: "Captura de pantalla guardada", de: "Screenshot gespeichert", fr: "Capture d’écran enregistrée", tr: "Ekran görüntüsü kaydedildi", tw: "已儲存螢幕擷取畫面", ko: "스크린샷을 저장했습니다")
-            } else { t!("Снимок скопирован", "Screenshot copied to clipboard", ja: "スクリーンショットをクリップボードにコピーしました", pt: "Captura de tela copiada para a área de transferência", zh: "已截屏并复制到剪贴板", cs: "Snímek obrazovky zkopírován do schránky", es: "Captura de pantalla copiada al portapapeles", de: "Screenshot in die Zwischenablage kopiert", fr: "Capture d’écran copiée dans le presse-papiers", tr: "Ekran görüntüsü panoya kopyalandı", tw: "已將螢幕擷取畫面複製到剪貼簿", ko: "스크린샷을 클립보드에 복사했습니다") };
+                t!("Снимок сохранён", "Screenshot saved", ar: "تم حفظ لقطة الشاشة", ja: "スクリーンショットを保存しました", pt: "Captura de tela salva", zh: "截图已保存", cs: "Snímek obrazovky uložen", es: "Captura de pantalla guardada", de: "Screenshot gespeichert", fr: "Capture d’écran enregistrée", tr: "Ekran görüntüsü kaydedildi", tw: "已儲存螢幕擷取畫面", ko: "스크린샷을 저장했습니다")
+            } else { t!("Снимок скопирован", "Screenshot copied to clipboard", ar: "تم نسخ لقطة الشاشة إلى الحافظة", ja: "スクリーンショットをクリップボードにコピーしました", pt: "Captura de tela copiada para a área de transferência", zh: "已截屏并复制到剪贴板", cs: "Snímek obrazovky zkopírován do schránky", es: "Captura de pantalla copiada al portapapeles", de: "Screenshot in die Zwischenablage kopiert", fr: "Capture d’écran copiée dans le presse-papiers", tr: "Ekran görüntüsü panoya kopyalandı", tw: "已將螢幕擷取畫面複製到剪貼簿", ko: "스크린샷을 클립보드에 복사했습니다") };
             DrawTextW(dc, crate::wide(label).as_mut_ptr(), -1, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             SelectObject(dc, old);
             DeleteObject(font);

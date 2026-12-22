@@ -30,6 +30,7 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_FAR,
     DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
     DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_METRICS, DWRITE_TRIMMING,
+    DWRITE_READING_DIRECTION_LEFT_TO_RIGHT, DWRITE_READING_DIRECTION_RIGHT_TO_LEFT,
     DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP,
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat,
 };
@@ -123,10 +124,11 @@ struct FormatKey {
     v_align: u8,
     word_break: bool,
     ellipsis: bool,
+    rtl: bool,
 }
 
 impl FormatKey {
-    fn new(spec: FontSpec, flags: ParsedFlags) -> Self {
+    fn new(spec: FontSpec, flags: ParsedFlags, text: &str) -> Self {
         let face = optical_face(&spec.face, spec.px).to_string();
         Self {
             spec: FontSpec { face, ..spec },
@@ -134,6 +136,7 @@ impl FormatKey {
             v_align: flags.v_align,
             word_break: flags.word_break,
             ellipsis: flags.ellipsis,
+            rtl: crate::starts_rtl(text),
         }
     }
 }
@@ -232,9 +235,13 @@ impl Engine {
         }
         .ok()?;
         let _ = unsafe {
-            fmt.SetTextAlignment(match key.h_align {
-                1 => DWRITE_TEXT_ALIGNMENT_CENTER,
-                2 => DWRITE_TEXT_ALIGNMENT_TRAILING,
+            fmt.SetReadingDirection(if key.rtl { DWRITE_READING_DIRECTION_RIGHT_TO_LEFT } else { DWRITE_READING_DIRECTION_LEFT_TO_RIGHT })
+        };
+        // DT_LEFT and DT_RIGHT describe physical alignment, not paragraph direction.
+        let _ = unsafe {
+            fmt.SetTextAlignment(match (key.h_align, key.rtl) {
+                (1, _) => DWRITE_TEXT_ALIGNMENT_CENTER,
+                (2, false) | (0, true) => DWRITE_TEXT_ALIGNMENT_TRAILING,
                 _ => DWRITE_TEXT_ALIGNMENT_LEADING,
             })
         };
@@ -336,7 +343,7 @@ unsafe fn gdi_fallback(dc: HDC, text: &str, mut r: RECT, color: u32, flags: u32)
     let w: Vec<u16> = text.encode_utf16().chain([0]).collect();
     unsafe {
         SetTextColor(dc, color);
-        DrawTextW(dc, w.as_ptr(), -1, &mut r, flags);
+        DrawTextW(dc, w.as_ptr(), -1, &mut r, flags | crate::rtl_reading_flags(text));
     }
 }
 
@@ -370,7 +377,7 @@ pub unsafe fn draw_text_clipped(
         return false;
     };
     let parsed = parse_flags(flags);
-    let key = FormatKey::new(spec, parsed);
+    let key = FormatKey::new(spec, parsed, text);
     let premul = PREMULTIPLIED.get();
     let utf16: Vec<u16> = text.encode_utf16().collect();
     let (cr, cg, cb) = colorref_to_rgb(color);
@@ -448,9 +455,9 @@ pub unsafe fn draw_text_batch(
             return false;
         };
         let mut fmts: Vec<IDWriteTextFormat> = Vec::with_capacity(draws.len());
-        for &(_, _, px, _) in draws {
+        for &(text, _, px, _) in draws {
             let spec = FontSpec { face: face.to_string(), px: px.max(1), weight, italic: false };
-            match unsafe { eng.format(FormatKey::new(spec, parsed)) } {
+            match unsafe { eng.format(FormatKey::new(spec, parsed, text)) } {
                 Some(f) => fmts.push(f.clone()),
                 None => return false,
             }
@@ -494,7 +501,7 @@ pub unsafe fn measure_text(dc: HDC, text: &str, max_w: i32, flags: u32) -> (i32,
     }
     let parsed = parse_flags(flags);
     let measured = unsafe { active_font(dc) }.and_then(|spec| {
-        let key = FormatKey::new(spec, parsed);
+        let key = FormatKey::new(spec, parsed, text);
         let utf16: Vec<u16> = text.encode_utf16().collect();
         let mw = if max_w > 0 && parsed.word_break { max_w as f32 } else { 100_000.0 };
         with_engine(|slot| {
@@ -514,7 +521,7 @@ pub unsafe fn measure_text(dc: HDC, text: &str, max_w: i32, flags: u32) -> (i32,
     // GDI fallback when DirectWrite is unavailable.
     let w: Vec<u16> = text.encode_utf16().chain([0]).collect();
     let mut r = RECT { left: 0, top: 0, right: max_w.max(0), bottom: 0 };
-    unsafe { DrawTextW(dc, w.as_ptr(), -1, &mut r, flags | DT_CALCRECT) };
+    unsafe { DrawTextW(dc, w.as_ptr(), -1, &mut r, flags | DT_CALCRECT | crate::rtl_reading_flags(text)) };
     (r.right, r.bottom)
 }
 

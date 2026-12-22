@@ -882,7 +882,7 @@ pub(crate) unsafe fn real_name(exe: &str, w: HWND, pin_id: &str) -> String {
     match found {
         Some(n) => n,
         None if low.is_empty() || is_host(exe) => String::new(),
-        None if low.ends_with("\\explorer.exe") => t!("Проводник", "File Explorer", ja: "エクスプローラー", pt: "Explorador de Arquivos", zh: "文件资源管理器", tw: "檔案總管", uk: "Провідник").into(),
+        None if low.ends_with("\\explorer.exe") => t!("Проводник", "File Explorer", ar: "مستكشف الملفات", ja: "エクスプローラー", pt: "Explorador de Arquivos", zh: "文件资源管理器", tw: "檔案總管", uk: "Провідник").into(),
         None => app_name(exe),
     }
 }
@@ -904,7 +904,7 @@ unsafe fn button_app(i: usize) -> Option<(String, HWND, String, String)> {
 /// The name label of dock button `i`: the app's name (not a window title, as on a Mac).
 pub(crate) unsafe fn label(i: i32) -> String {
     if i == 0 {
-        return t!("Пуск", "Start", ja: "スタート", pt: "Iniciar", zh: "开始", tw: "開始", uk: "Пуск").into();
+        return t!("Пуск", "Start", ar: "ابدأ", ja: "スタート", pt: "Iniciar", zh: "开始", tw: "開始", uk: "Пуск").into();
     }
     let Some((exe, w, pin_id, stem)) = button_app(i as usize) else { return String::new() };
     let name = real_name(&exe, w, &pin_id);
@@ -969,7 +969,7 @@ pub(crate) unsafe fn paint(dc: HDC, cr: RECT, fonts: [HFONT; 4]) {
         field(dc, r, hv(SEARCH, hot == SEARCH) + press_t(SEARCH), (r.bottom - r.top) / 2);
         magnifier(dc, (r.left + sc(19)) as f32, mid as f32, sc(13) as f32, ink, 0.6);
         SelectObject(dc, f_txt);
-        text(dc, t!("Поиск", "Search", ja: "検索", pt: "Pesquisar", zh: "搜索", tw: "搜尋", uk: "Пошук"), RECT { left: r.left + sc(34), right: r.right - sc(10), ..r }, pal().dim, DT_LEFT);
+        text(dc, t!("Поиск", "Search", ar: "بحث", ja: "検索", pt: "Pesquisar", zh: "搜索", tw: "搜尋", uk: "Пошук"), RECT { left: r.left + sc(34), right: r.right - sc(10), ..r }, pal().dim, DT_LEFT);
     }
     if n > 1 {
         divider(dc, apps_x0() - divider_room() / 2, h);

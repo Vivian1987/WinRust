@@ -20,9 +20,9 @@ pub fn size(bytes: u64) -> String {
 /// "73%, on battery" / "100%, plugged in" / "No battery".
 pub fn battery(on_ac: u8, flag: u8, percent: u8) -> String {
     if flag == 128 || flag == 255 || percent > 100 {
-        return t!("Нет батареи", "No battery", ja: "バッテリーなし", pt: "Sem bateria", zh: "无电池", es: "Sin batería", de: "Kein Akku", fr: "Aucune batterie", tr: "Pil yok", tw: "無電池", uk: "Немає батареї").into();
+        return t!("Нет батареи", "No battery", ar: "لا توجد بطارية", ja: "バッテリーなし", pt: "Sem bateria", zh: "无电池", es: "Sin batería", de: "Kein Akku", fr: "Aucune batterie", tr: "Pil yok", tw: "無電池", uk: "Немає батареї").into();
     }
-    let src = if on_ac == 1 { t!("от сети", "plugged in", ja: "電源接続中", pt: "conectado à tomada", zh: "已接通电源", es: "enchufado", de: "am Netz", fr: "branché sur secteur", tr: "prize takılı", tw: "已接上電源", uk: "від мережі") } else { t!("от батареи", "on battery", ja: "バッテリー駆動", pt: "na bateria", zh: "使用电池", es: "con batería", de: "im Akkubetrieb", fr: "sur batterie", tr: "pilden çalışıyor", tw: "使用電池", uk: "від батареї") };
+    let src = if on_ac == 1 { t!("от сети", "plugged in", ar: "تم توصيل", ja: "電源接続中", pt: "conectado à tomada", zh: "已接通电源", es: "enchufado", de: "am Netz", fr: "branché sur secteur", tr: "prize takılı", tw: "已接上電源", uk: "від мережі") } else { t!("от батареи", "on battery", ar: "على البطارية", ja: "バッテリー駆動", pt: "na bateria", zh: "使用电池", es: "con batería", de: "im Akkubetrieb", fr: "sur batterie", tr: "pilden çalışıyor", tw: "使用電池", uk: "від батареї") };
     format!("{percent}%, {src}")
 }
 
@@ -153,9 +153,9 @@ pub fn timeout_text(t: Timeout) -> String {
 
 fn secs_text(s: u32) -> String {
     match s {
-        0 => t!("Никогда", "Never", ja: "なし", pt: "Nunca", zh: "从不", es: "Nunca", de: "Nie", fr: "Jamais", tr: "Asla", tw: "永不", uk: "Ніколи").into(),
-        s if s < 3600 => tf!("{} мин", "{} min", ja: "{} 分", pt: "{} min", zh: "{} min", de: "{} Min.", tr: "{} dk", tw: "{} 分鐘", uk: "{} хв", s / 60),
-        s => tf!("{} ч", "{} h", ja: "{} 時間", pt: "{} h", zh: "{} h", de: "{} Std.", tr: "{} sa", tw: "{} 小時", uk: "{} год", s / 3600),
+        0 => t!("Никогда", "Never", ar: "أبدًا", ja: "なし", pt: "Nunca", zh: "从不", es: "Nunca", de: "Nie", fr: "Jamais", tr: "Asla", tw: "永不", uk: "Ніколи").into(),
+        s if s < 3600 => tf!("{} мин", "{} min", ar: "{} دقيقة", ja: "{} 分", pt: "{} min", zh: "{} min", de: "{} Min.", tr: "{} dk", tw: "{} 分鐘", uk: "{} хв", s / 60),
+        s => tf!("{} ч", "{} h", ar: "{} ح", ja: "{} 時間", pt: "{} h", zh: "{} h", de: "{} Std.", tr: "{} sa", tw: "{} 小時", uk: "{} год", s / 3600),
     }
 }
 
@@ -196,10 +196,10 @@ pub fn lid_actions() -> Option<LidActions> {
 
 fn lid_name(value: u32) -> &'static str {
     match value {
-        0 => t!("Ничего не делать", "Do nothing", ja: "何もしない", pt: "Não fazer nada", cs: "Nedělat nic", es: "No hacer nada", de: "Nichts unternehmen", tr: "Hiçbir şey yapma", tw: "不執行動作", ko: "아무 작업 안 함", zh: "不采取任何操作", fr: "Ne rien faire", uk: "Нічого не робити"),
-        1 => t!("Сон", "Sleep", ja: "スリープ", pt: "Suspender", cs: "Režim spánku", es: "Suspender", de: "Energie sparen", tr: "Uyku", tw: "睡眠", ko: "절전", zh: "睡眠", fr: "Veille", uk: "Сон"),
-        2 => t!("Гибернация", "Hibernate", ja: "休止状態", pt: "Hibernar", cs: "Hibernovat", es: "Hibernar", de: "Ruhezustand", tr: "Hazırda beklet", tw: "休眠", ko: "최대 절전 모드", zh: "休眠", fr: "Veille prolongée", uk: "Гібернація"),
-        3 => t!("Завершение работы", "Shut down", ja: "シャットダウン", pt: "Desligar", cs: "Vypnout", es: "Apagar", de: "Herunterfahren", tr: "Kapat", tw: "關機", ko: "종료", zh: "关机", fr: "Arrêter", uk: "Завершити роботу"),
+        0 => t!("Ничего не делать", "Do nothing", ar: "عدم اتخاذ إجراء", ja: "何もしない", pt: "Não fazer nada", cs: "Nedělat nic", es: "No hacer nada", de: "Nichts unternehmen", tr: "Hiçbir şey yapma", tw: "不執行動作", ko: "아무 작업 안 함", zh: "不采取任何操作", fr: "Ne rien faire", uk: "Нічого не робити"),
+        1 => t!("Сон", "Sleep", ar: "السكون", ja: "スリープ", pt: "Suspender", cs: "Režim spánku", es: "Suspender", de: "Energie sparen", tr: "Uyku", tw: "睡眠", ko: "절전", zh: "睡眠", fr: "Veille", uk: "Сон"),
+        2 => t!("Гибернация", "Hibernate", ar: "السبات", ja: "休止状態", pt: "Hibernar", cs: "Hibernovat", es: "Hibernar", de: "Ruhezustand", tr: "Hazırda beklet", tw: "休眠", ko: "최대 절전 모드", zh: "休眠", fr: "Veille prolongée", uk: "Гібернація"),
+        3 => t!("Завершение работы", "Shut down", ar: "اغلاق", ja: "シャットダウン", pt: "Desligar", cs: "Vypnout", es: "Apagar", de: "Herunterfahren", tr: "Kapat", tw: "關機", ko: "종료", zh: "关机", fr: "Arrêter", uk: "Завершити роботу"),
         _ => "?",
     }
 }

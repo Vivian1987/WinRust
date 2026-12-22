@@ -103,7 +103,7 @@ pub(super) fn ease_out_cubic(t: f32) -> f32 {
 pub(super) fn default_group_name() -> &'static str {
     t!(
         "Новая группа",
-        "New group",
+        "New group", ar: "مجموعة جديدة",
         ja: "新しいグループ",
         pt: "Novo grupo",
         zh: "新建分组",
@@ -197,7 +197,7 @@ pub(super) fn start_layout(w: i32) -> StartLayout {
         nodes.push(StartNode::SectionHeader {
             text: t!(
                 "Закреплённые",
-                "Pinned",
+                "Pinned", ar: "مثبت",
                 ja: "ピン留め済み",
                 pt: "Fixados",
                 zh: "已固定",
@@ -231,7 +231,7 @@ pub(super) fn start_layout(w: i32) -> StartLayout {
 
     if recent_count > 0 {
         nodes.push(StartNode::SectionHeader {
-            text: t!("Недавние", "Recent", zh: "最近使用", tw: "最近使用", uk: "Нещодавні"),
+            text: t!("Недавние", "Recent", ar: "الأخيرة", zh: "最近使用", tw: "最近使用", uk: "Нещодавні"),
             top: y,
             bottom: y + START_HEADER_H,
         });
@@ -258,7 +258,7 @@ pub(super) fn start_layout(w: i32) -> StartLayout {
         nodes.push(StartNode::SectionHeader {
             text: t!(
                 "Все",
-                "All",
+                "All", ar: "الكل",
                 ja: "すべて",
                 pt: "Todos",
                 zh: "全部",

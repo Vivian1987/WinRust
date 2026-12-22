@@ -14,11 +14,11 @@ const LOGS: [&str; 4] = ["System", "Application", "Security", "Setup"]; // first
 /// (label, the query) of the level box.
 fn levels() -> [(&'static str, &'static str); 5] {
     [
-        (t!("Все уровни", "All levels", tw: "所有層級", uk: "Усі рівні"), "*"),
-        (t!("Критические и ошибки", "Critical and errors", tw: "重大與錯誤", uk: "Критичні та помилки"), "*[System[(Level=1 or Level=2)]]"),
-        (t!("Предупреждения", "Warnings", tw: "警告", uk: "Попередження"), "*[System[(Level=3)]]"),
-        (t!("Сведения", "Information", tw: "資訊", uk: "Відомості"), "*[System[(Level=4 or Level=0)]]"),
-        (t!("Подробно", "Verbose", tw: "詳細", uk: "Докладно"), "*[System[(Level=5)]]"),
+        (t!("Все уровни", "All levels", ar: "جميع المستويات", tw: "所有層級", uk: "Усі рівні"), "*"),
+        (t!("Критические и ошибки", "Critical and errors", ar: "الأخطاء والأخطاء الحرجة", tw: "重大與錯誤", uk: "Критичні та помилки"), "*[System[(Level=1 or Level=2)]]"),
+        (t!("Предупреждения", "Warnings", ar: "تحذيرات", tw: "警告", uk: "Попередження"), "*[System[(Level=3)]]"),
+        (t!("Сведения", "Information", ar: "معلومات", tw: "資訊", uk: "Відомості"), "*[System[(Level=4 or Level=0)]]"),
+        (t!("Подробно", "Verbose", ar: "مطول", tw: "詳細", uk: "Докладно"), "*[System[(Level=5)]]"),
     ]
 }
 
@@ -113,7 +113,7 @@ fn export(h: HWND, query: &str) -> bool {
 
 fn clear_log(h: HWND) {
     let log = channel();
-    let ask = tf!("Очистить журнал «{log}»? Сначала сохраните его копию: без неё журнал не очищается.", "Clear the '{log}' log? Save a copy first: without one it is not cleared.", tw: "要清除「{log}」記錄嗎？請先儲存複本：若未儲存複本，將不會清除記錄。", uk: "Очистити журнал «{log}»? Спочатку збережіть його копію: без неї журнал не очищується.");
+    let ask = tf!("Очистить журнал «{log}»? Сначала сохраните его копию: без неё журнал не очищается.", "Clear the '{log}' log? Save a copy first: without one it is not cleared.", ar: "هل تريد مسح سجل \"{log}\"؟ احفظ نسخة أولاً: بدونها لا يتم مسحها.", tw: "要清除「{log}」記錄嗎？請先儲存複本：若未儲存複本，將不會清除記錄。", uk: "Очистити журнал «{log}»? Спочатку збережіть його копію: без неї журнал не очищується.");
     // the copy holds everything, whatever the level filter says
     if !confirm(h, &ask) || !export(h, "*") {
         return;
@@ -161,11 +161,11 @@ fn local_time(s: &str) -> String {
 
 fn level(n: &str) -> &'static str {
     match n {
-        "1" => t!("Критический", "Critical", tw: "重大", uk: "Критичний"),
-        "2" => t!("Ошибка", "Error", tw: "錯誤", uk: "Помилка"),
-        "3" => t!("Предупреждение", "Warning", tw: "警告", uk: "Попередження"),
-        "5" => t!("Подробно", "Verbose", tw: "詳細", uk: "Докладно"),
-        _ => t!("Сведения", "Information", tw: "資訊", uk: "Відомості"),
+        "1" => t!("Критический", "Critical", ar: "حرجة", tw: "重大", uk: "Критичний"),
+        "2" => t!("Ошибка", "Error", ar: "خطأ", tw: "錯誤", uk: "Помилка"),
+        "3" => t!("Предупреждение", "Warning", ar: "تحذير", tw: "警告", uk: "Попередження"),
+        "5" => t!("Подробно", "Verbose", ar: "مطول", tw: "詳細", uk: "Докладно"),
+        _ => t!("Сведения", "Information", ar: "معلومات", tw: "資訊", uk: "Відомості"),
     }
 }
 
@@ -238,12 +238,12 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             }
             send(level, CB_SETCURSEL, 0, 0);
             let search = ctl(h, "EDIT", "", WS_TABSTOP | ES_AUTOHSCROLL as u32, WS_EX_CLIENTEDGE, 5);
-            send(search, EM_SETCUEBANNER, 1, w(t!("Поиск: источник, код, текст", "Search: source, id, text", tw: "搜尋：來源、識別碼、文字", uk: "Пошук: джерело, код, текст")).as_ptr() as isize);
+            send(search, EM_SETCUEBANNER, 1, w(t!("Поиск: источник, код, текст", "Search: source, id, text", ar: "البحث: المصدر، المعرف، النص", tw: "搜尋：來源、識別碼、文字", uk: "Пошук: джерело, код, текст")).as_ptr() as isize);
             send(combo, CB_SETCURSEL, 0, 0);
-            let list = list(h, 2, &[(t!("Уровень", "Level", tw: "層級", uk: "Рівень"), 130), (t!("Время", "Time", tw: "時間", uk: "Час"), 150), (t!("Источник", "Source", tw: "來源", uk: "Джерело"), 340), (t!("Код", "ID", tw: "識別碼", uk: "Код"), 70)]);
+            let list = list(h, 2, &[(t!("Уровень", "Level", ar: "مستوى", tw: "層級", uk: "Рівень"), 130), (t!("Время", "Time", ar: "توقيت", tw: "時間", uk: "Час"), 150), (t!("Источник", "Source", ar: "المصدر", tw: "來源", uk: "Джерело"), 340), (t!("Код", "ID", ar: "معرف", tw: "識別碼", uk: "Код"), 70)]);
             let text = ctl(h, "EDIT", "", WS_VSCROLL | (ES_MULTILINE | ES_READONLY) as u32, WS_EX_CLIENTEDGE, 3);
             CTL.set([combo as isize, list as isize, text as isize, level as isize, search as isize]);
-            menu(h, &[(t!("Действие", "Action", tw: "動作", uk: "Дія"), &[(2, t!("Обновить\tF5", "Refresh\tF5", tw: "重新整理\tF5", uk: "Оновити\tF5")), (6, t!("Экспорт в .evtx…", "Export as .evtx…", tw: "匯出為 .evtx…", uk: "Експорт у .evtx…")), (7, t!("Очистить журнал…", "Clear log…", tw: "清除記錄…", uk: "Очистити журнал…")), (3, t!("Перезапустить от администратора", "Restart as administrator", tw: "以系統管理員身分重新啟動", uk: "Перезапустити від адміністратора"))])]);
+            menu(h, &[(t!("Действие", "Action", ar: "عمل", tw: "動作", uk: "Дія"), &[(2, t!("Обновить\tF5", "Refresh\tF5", ar: "تحديث \tF5", tw: "重新整理\tF5", uk: "Оновити\tF5")), (6, t!("Экспорт в .evtx…", "Export as .evtx…", ar: "تصدير بتنسيق .evtx...", tw: "匯出為 .evtx…", uk: "Експорт у .evtx…")), (7, t!("Очистить журнал…", "Clear log…", ar: "مسح السجل...", tw: "清除記錄…", uk: "Очистити журнал…")), (3, t!("Перезапустить от администратора", "Restart as administrator", ar: "إعادة التشغيل كمسؤول", tw: "以系統管理員身分重新啟動", uk: "Перезапустити від адміністратора"))])]);
         }
         WM_SIZE => {
             let (cx, cy) = client(h);
@@ -285,7 +285,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
 }
 
 pub fn run() {
-    let h = window("wintools-events", t!("Просмотр событий", "Event Viewer", tw: "事件檢視器", uk: "Перегляд подій"), 900, 620, proc, MAIN, 0);
+    let h = window("wintools-events", t!("Просмотр событий", "Event Viewer", ar: "عارض الأحداث", tw: "事件檢視器", uk: "Перегляд подій"), 900, 620, proc, MAIN, 0);
     send(ctl_h(0), CB_SETCURSEL, 0, 0);
     load(h);
     crate::gui::run(h, &[(false, VK_F5, 2)]);
