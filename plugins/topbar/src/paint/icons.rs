@@ -244,6 +244,3 @@ pub(super) unsafe fn count_badge(dc: HDC, x: i32, y: i32, size: i32, label: &str
     SelectObject(dc, prev);
     DeleteObject(font as HGDIOBJ);
 }
-
-/// The side bar: the same layout as the bottom one, run along the height (top to bottom: gear, search, Start, pins and windows,
-/// tray, system, clock), icons only.

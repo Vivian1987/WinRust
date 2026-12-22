@@ -3,6 +3,8 @@
 use super::*;
 use super::icons::battery_level;
 
+/// The side bar: the same layout as the bottom one, run along the height (top to bottom: gear, search, Start, pins and windows,
+/// tray, system, clock), icons only.
 pub(super) unsafe fn paint_vert(dc: HDC, cr: RECT, fonts: [HFONT; 4]) {
     let [f_txt, f_small, f_glyph, f_bold] = fonts;
     let l = layout(cr.bottom);

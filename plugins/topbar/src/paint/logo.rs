@@ -2,6 +2,7 @@
 
 use super::*;
 
+/// Use the same scaled size on each bar without changing hit targets.
 pub(crate) fn navigation_px(r: RECT) -> Option<i32> {
     app_icon::navigation_px(opt(Opt::NavigationIconPx), display_scale(), (r.right - r.left).min(r.bottom - r.top))
 }

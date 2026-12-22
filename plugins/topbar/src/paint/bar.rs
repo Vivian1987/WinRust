@@ -270,5 +270,3 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
     }
     EndPaint(hwnd, &ps);
 }
-
-/// Use the same scaled size on each bar without changing hit targets.
