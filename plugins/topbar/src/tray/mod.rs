@@ -12,6 +12,8 @@ pub(crate) use msg::window_pid;
 pub(crate) use proc::{tray_px, main_icon_bounds, overflow_icon_bounds};
 use proc::tray_proc;
 pub(crate) use order::{tray_click, bar_idx, drag_shown, windows_promoted, chevron_shown, tray_count, tray_slot, drag_overflow, over_idx, reset_shown, toggle_shown};
+#[cfg(test)]
+pub(crate) use order::TEST_SHOW_ALL;
 
 thread_local! {
     pub(super) static SH_MSG: Cell<u32> = const { Cell::new(0) }; // "SHELLHOOK": window events for the shell (we are the shell hook window without explorer)
