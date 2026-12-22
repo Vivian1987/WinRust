@@ -1,6 +1,5 @@
 //! Secondary bar layout, tray icon selection, and hit testing.
 
-use crate::*;
 use super::*;
 use super::monitors::invalidate;
 

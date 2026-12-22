@@ -1,6 +1,5 @@
 //! Secondary bar painting.
 
-use crate::*;
 use super::*;
 use super::HOT;
 use super::layout::*;

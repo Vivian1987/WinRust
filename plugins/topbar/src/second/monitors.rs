@@ -1,6 +1,5 @@
 //! Secondary monitor discovery, bar lifecycle, and work-area management.
 
-use crate::*;
 use super::*;
 use super::wnd::proc;
 

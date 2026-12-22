@@ -1,10 +1,10 @@
 //! Secondary bar click handling and WndProc.
 
-use crate::*;
 use super::*;
 use super::HOT;
 use super::draw::paint;
 use super::layout::*;
+use super::layout::clock_w;
 use super::layout::hit;
 
 /// Start and the calendar open next to this bar instead of the primary one.
