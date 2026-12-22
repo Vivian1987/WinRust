@@ -564,9 +564,11 @@ pub(super) unsafe fn fill_icon_groups(list: HWND, keep: bool) {
 }
 
 pub(super) fn load(h: HWND, dir: PathBuf) {
-    if ST.with_borrow(|st| st.dir != dir) { wm::NETWORK_NAV.bump(); }
+    let moved = ST.with_borrow(|st| st.dir != dir);
+    if moved { wm::NETWORK_NAV.bump(); }
     let seen = changed_at(&dir); // taken before reading, so a change in between is not missed
     if !desk() {
+        if moved { remember_scroll(); }
         clear_search_live();
         ui::set_search(None); // a folder again: the pill shows its path, and rows group again
         ui::place_edit(ST.with_borrow(|st| st.tab));

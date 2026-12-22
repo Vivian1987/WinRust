@@ -10,8 +10,10 @@ pub(super) fn nav(h: HWND, back: bool) {
     let to = ST.with_borrow_mut(|st| if back { st.hist.back() } else { st.hist.forward() });
     if let Some(p) = to {
         NAV.store(true, Relaxed);
-        load(h, p);
+        load(h, p.clone());
         NAV.store(false, Relaxed);
+        let scroll = SCROLLS.with_borrow(|m| m.get(&p).copied()).filter(|_| cur_dir() == p);
+        if let (Some(list), Some(scroll)) = (active_list(), scroll) { restore_tab_scroll(list, scroll); }
     }
 }
 
@@ -257,6 +259,13 @@ fn tab_scroll() -> Option<TabScroll> {
         }
         _ => None,
     }
+}
+
+thread_local! { static SCROLLS: RefCell<std::collections::HashMap<PathBuf, TabScroll>> = RefCell::new(std::collections::HashMap::new()); }
+
+/// Where the folder about to be left is scrolled to: Back and Forward return there.
+pub(super) fn remember_scroll() {
+    if let Some(s) = tab_scroll() { SCROLLS.with_borrow_mut(|m| { m.insert(cur_dir(), s); }); }
 }
 
 fn save_tab_scroll(st: &mut State, scroll: Option<TabScroll>) {
