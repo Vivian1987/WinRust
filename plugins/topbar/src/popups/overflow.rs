@@ -1,6 +1,5 @@
 //! Tray overflow flyout geometry, drag-reorder, and open/close transitions.
 
-use crate::*;
 use super::*;
 use super::vol_osd::hint_font;
 

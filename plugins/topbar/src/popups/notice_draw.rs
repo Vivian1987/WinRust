@@ -1,6 +1,5 @@
 //! Screenshot notice bar layout geometry and painting.
 
-use crate::*;
 use super::*;
 use super::notice::*;
 

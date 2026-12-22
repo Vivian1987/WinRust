@@ -1,6 +1,5 @@
 //! Screenshot notice bar labels, hit testing, icons, and thumbnail helpers.
 
-use crate::*;
 use super::*;
 
 /// What each button on the screenshot's notice says (the ‹ › arrows say nothing: they are glyphs).

@@ -1,6 +1,5 @@
 //! Tooltip, volume OSD, and screenshot notice window procedure.
 
-use crate::*;
 use super::*;
 use super::notice::{notice_btn_at, tip_xy};
 use super::notice_draw::paint_notice_bar;

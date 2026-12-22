@@ -1,6 +1,5 @@
 //! Tray overflow flyout window procedure.
 
-use crate::*;
 use super::*;
 use super::overflow::*;
 use super::vol_osd::hint_font;

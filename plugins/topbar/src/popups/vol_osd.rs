@@ -1,6 +1,5 @@
 //! Tooltip fonts and volume OSD pill layout and painting.
 
-use crate::*;
 use super::*;
 
 pub(crate) unsafe fn tip_font() -> HFONT {

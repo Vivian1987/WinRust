@@ -32,13 +32,13 @@ use notice_draw::notice_geo;
 use overflow::FlyPress;
 pub(crate) use fly_wnd::*;
 pub(crate) use notice::{pointer_on_tip, repaint_tip};
-pub(crate) use overflow::{
-    choose_shown, dedup_tray_entries, fly_cols, fly_dimensions, fly_hint, fly_pos, fly_px,
-    fly_refresh, fly_size, fly_toggle, fly_width, hide_tray_flyout, tf_progress, tf_slide,
-    tray_foreground_changed,
-};
+pub(crate) use overflow::{choose_shown, fly_px, fly_refresh, fly_toggle, tray_foreground_changed};
+#[cfg(test)]
+pub(crate) use overflow::{dedup_tray_entries, fly_dimensions};
 pub(crate) use tip_wnd::*;
-pub(crate) use vol_osd::{request_vol_osd, tip_font, vol_osd_fill_width, vol_osd_glyph, vol_osd_pos};
+pub(crate) use vol_osd::{request_vol_osd, tip_font, vol_osd_pos};
+#[cfg(test)]
+use vol_osd::{vol_osd_fill_width, vol_osd_glyph};
 
 /// Tooltip text of a bar element ("" = none).
 pub(super) unsafe fn tip_text(h: i32) -> String {
