@@ -1,5 +1,6 @@
 //! One pending or visible tooltip across the primary bar, other bars and overflow.
 use super::*;
+use super::order::post_icon;
 
 pub(crate) const TIMER: usize = 88;
 const OPEN: u32 = WM_USER + 6; // NIN_POPUPOPEN
