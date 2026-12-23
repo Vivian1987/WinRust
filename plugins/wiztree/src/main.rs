@@ -1,8 +1,11 @@
 #![windows_subsystem = "windows"]
-// wiztree [X:]  Disk usage treemap on the NTFS MFT (the same reader as rs-du, from winrust-common).
+// wiztree [X:]  Disk usage treemap: NTFS MFT, or a directory walk on ReFS and other file systems (the same reader as rs-du, from winrust-common).
 // Click a folder: go in. Right click / Backspace: up. Click a file: show it in Explorer. Tab: next drive. F5: rescan. Esc: quit.
-// Needs admin (raw volume); starts itself elevated (UAC) when it is not.
+// Needs admin for the NTFS MFT (raw volume); starts itself elevated (UAC) when it is not.
 // shortcuts: one level of the tree at a time, expand Other to see smaller entries; a folder's own index size is not counted (see common/src/mft.rs).
+// limitations: on the directory-walk path hard links count per entry, ReFS block clones can push allocated totals above physical usage,
+// inaccessible folders are skipped and reported in the status line, and on NTFS attribute lists are not followed
+// (extension records found in the MFT are merged; data outside the read MFT range can be missed).
 use winrust_common::{t, tf};
 use winrust_common::mft::*;
 use std::{cell::RefCell, collections::HashMap, ptr::{null, null_mut}};
@@ -15,7 +18,7 @@ use windows_sys::Win32::{
     UI::{HiDpi::GetDpiForSystem, Input::KeyboardAndMouse::*, Shell::{IsUserAnAdmin, ShellExecuteW}, WindowsAndMessaging::*},
 };
 
-const WM_DONE: u32 = WM_APP + 1; // lparam = Box<Result<Tree, String>>, wparam = the scan it answers
+const WM_DONE: u32 = WM_APP + 1; // lparam = Box<Result<(Tree, Vec<ScanIssue>), String>>, wparam = the scan it answers
 const DRIVE_FIXED: u32 = 3;
 const MAX_CELLS: usize = 300;
 
@@ -182,19 +185,35 @@ fn fixed_drives() -> Vec<char> {
     ('A'..='Z').filter(|c| mask & (1 << (*c as u8 - b'A')) != 0 && unsafe { GetDriveTypeW(wide(&format!("{c}:\\")).as_ptr()) } == DRIVE_FIXED).collect()
 }
 
+fn issue_status(issues: &[ScanIssue]) -> String {
+    match issues {
+        [] => String::new(),
+        [one] => one.message(),
+        [first, rest @ ..] => format!("{} (+{})", first.message(), rest.len()),
+    }
+}
+
+fn footer_text(status: &str, hover: Option<String>, hint: impl FnOnce() -> String) -> String {
+    match hover {
+        Some(s) => s,
+        None if !status.is_empty() => status.to_string(),
+        None => hint(),
+    }
+}
+
 fn rescan(hwnd: HWND, drive: char) {
     let n = APP.with_borrow_mut(|a| {
         a.history.clear();
         a.navigate(ROOT, 0);
         (a.tree, a.drive) = (None, drive);
-        a.status = tf!("Чтение MFT диска {drive}: ...", "Reading the MFT of {drive}: ...", ja: "ドライブ {drive}: の MFT を読み込んでいます...", pt: "Lendo a MFT de {drive}: ...", zh: "正在读取 {drive}: 的 MFT…", es: "Leyendo la MFT de {drive}: ...", de: "MFT von {drive} wird gelesen: ...", fr: "Lecture de la MFT de {drive}…", tr: "{drive} sürücüsünün MFT'si okunuyor: ...", tw: "正在讀取 {drive}: 的 MFT…", uk: "Читання MFT диска {drive}: ...");
+        a.status = tf!("Чтение диска {drive}: ...", "Reading drive {drive}: ...", ja: "ドライブ {drive}: を読み込んでいます...", pt: "Lendo a unidade {drive}: ...", zh: "正在读取 {drive}: 驱动器…", cs: "Čtení disku {drive}: ...", es: "Leyendo la unidad {drive}: ...", de: "Laufwerk {drive}: wird gelesen: ...", fr: "Lecture du lecteur {drive}…", tr: "{drive} sürücüsü okunuyor: ...", tw: "正在讀取磁碟機 {drive}:…", ko: "드라이브 {drive}: 읽는 중...", uk: "Читання диска {drive}: ...");
         a.scan += 1;
         a.scan
     });
     unsafe { InvalidateRect(hwnd, null(), 0) };
     let h = hwnd as isize;
     std::thread::spawn(move || {
-        let r: Result<Tree, String> = scan(drive).map(build);
+        let r: Result<(Tree, Vec<ScanIssue>), String> = scan_detailed(drive).map(|o| (build(o.recs), o.issues));
         unsafe { PostMessageW(h as HWND, WM_DONE, n, Box::into_raw(Box::new(r)) as isize) };
     });
 }
@@ -270,14 +289,14 @@ unsafe fn paint(hwnd: HWND) {
                 } else {
                     head = format!("{head}    {}", human(size));
                 }
-                foot = match a.hot.and_then(|n| a.cells.get(n)) {
-                    Some((_, OTHER)) => format!("{label}    {}", human(view.rest)),
-                    Some((_, id)) => format!("{}    {}", path_of(&t.recs, *id, a.drive).0, human(t.tot[id])),
-                    None => {
-                        use winrust_common::shortcuts::{get, Action};
-                        footer_hint(get(Action::DiskUp), get(Action::DiskNextDrive), get(Action::DiskRefresh))
-                    }
-                };
+                let hover = a.hot.and_then(|n| a.cells.get(n)).map(|(_, id)| {
+                    if *id == OTHER { format!("{label}    {}", human(view.rest)) }
+                    else { format!("{}    {}", path_of(&t.recs, *id, a.drive).0, human(t.tot[id])) }
+                });
+                foot = footer_text(&a.status, hover, || {
+                    use winrust_common::shortcuts::{get, Action};
+                    footer_hint(get(Action::DiskUp), get(Action::DiskNextDrive), get(Action::DiskRefresh))
+                });
             }
             text(&head, RECT { left: (12.0 * k) as i32, top: 0, right: w - 12, bottom: top }, pal.accent, one);
             text(&foot, RECT { left: (12.0 * k) as i32, top: h - bot, right: w - 12, bottom: h }, pal.dim, one);
@@ -335,13 +354,13 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             WM_ERASEBKGND => 1,
             WM_DONE => {
-                let r = *Box::from_raw(lp as *mut Result<Tree, String>);
+                let r = *Box::from_raw(lp as *mut Result<(Tree, Vec<ScanIssue>), String>);
                 if wp != APP.with_borrow(|a| a.scan) {
                     return 0;
                 }
                 match r {
-                    Ok(t) => APP.with_borrow_mut(|a| {
-                        a.status = String::new();
+                    Ok((t, issues)) => APP.with_borrow_mut(|a| {
+                        a.status = issue_status(&issues);
                         a.tree = Some(t);
                     }),
                     Err(e) => APP.with_borrow_mut(|a| a.status = e),
@@ -577,6 +596,22 @@ mod tests {
         let total: f64 = (1..=5).map(a).sum();
         assert!((total - 120_000.0).abs() < 1.0, "area {total}");
         assert!((a(1) / a(2) - 2.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn scan_issues_are_shown_in_status() {
+        assert_eq!(issue_status(&[]), "");
+        let one = ScanIssue { path: r"X:\locked".into(), kind: IssueKind::Open, code: 5 };
+        assert!(issue_status(std::slice::from_ref(&one)).contains(r"X:\locked"));
+        let two = issue_status(&[one, ScanIssue { path: r"X:\x".into(), kind: IssueKind::List, code: 2 }]);
+        assert!(two.contains(r"X:\locked") && two.ends_with("(+1)"), "{two}");
+    }
+
+    #[test]
+    fn footer_keeps_scan_warnings_visible() {
+        assert_eq!(footer_text("", None, || "hint".into()), "hint");
+        assert_eq!(footer_text("Could not open X:\\locked", None, || "hint".into()), "Could not open X:\\locked");
+        assert_eq!(footer_text("warn", Some("hover".into()), || "hint".into()), "hover");
     }
 
     #[test]

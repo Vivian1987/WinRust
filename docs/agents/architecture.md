@@ -24,7 +24,7 @@ parts of Windows. Each program is its own exe; none of them links to another. Th
 | `topbar` | `topbar.exe`, `reshell.exe` | The taskbar replacement and its hotkey helper. `plugins/topbar/AGENTS.md`. |
 | `rust-explorer` | `rust-explorer.exe`, `rs-shell.exe` | File manager, desktop and shell replacement. `plugins/rust-explorer/AGENTS.md`. |
 | `rust-explorer-app` | `rust-explorer.exe` | The same file manager without replacing Explorer. |
-| `wiztree` | `wiztree.exe` | Disk usage treemap from the MFT (`common::mft`). |
+| `wiztree` | `wiztree.exe` | Disk usage treemap from the NTFS MFT, or a directory walk on ReFS and other file systems (`common::mft`). |
 | `photoview` | `photoview.exe` | Image viewer (WIC). |
 | `rust-settings` | `rust-settings.exe`, `rs-wallpaper.exe` | Settings app. `plugins/rust-settings/AGENTS.md`. `rs-wallpaper.exe` plays video wallpapers behind the desktop icons; the two talk through `%APPDATA%\WinRust\wallpaper.txt` (`common/src/live_wallpaper.rs`). |
 | `rust-shortcuts` | `rust-shortcuts.exe` | Keyboard shortcut settings UI backed by `%APPDATA%\WinRust\shortcuts.txt` (`common/src/shortcuts.rs`). See `docs/agents/shortcuts.md`. |
@@ -45,6 +45,23 @@ parts of Windows. Each program is its own exe; none of them links to another. Th
 5. Programs find each other by path (`targets()` in `src/update/mod.rs` lists where each exe lives), by `winrust-common` helpers
    (`launch`, `settings`, `style`) and by the settings under `%ProgramData%\WinRust` and `%APPDATA%\WinRust`.
 6. Language and style are global: the language file is read by every program and a "style changed" window message makes them repaint.
+
+## Disk scan limitations
+
+`common::mft` has two read-only paths. NTFS reads the MFT through a raw volume handle and needs administrator rights; the directory walk
+used for ReFS, FAT and exFAT uses documented Win32 directory APIs and works with the caller's normal permissions. Both paths share the
+same `Rec` map and `totals` aggregation.
+
+- NTFS MFT path: attribute lists are not followed. Extension records found in the MFT are merged into their base record, but data or
+  names outside the read MFT range can be missed. Folder index sizes and a directory's own size are not counted; hard links share one
+  MFT record and are counted once; reparse points are not followed; `$BadClus` (record 8) is excluded.
+- Directory-walk path: hard links are counted per directory entry. ReFS block clones share blocks, so the sum of per-file
+  `AllocationSize` can exceed physical usage. Sparse files report their logical size separately from allocation. Inaccessible folders
+  are skipped with a warning (stderr in `rs-du`, the status line in `WinRust Disk`), reparse points (including normal files with
+  cloud/WOF reparse attributes) are listed with zero size and not followed, paths past 32767 UTF-16 code units are not traversed, and
+  a directory's own size is zero.
+- `rs-du` keeps warnings on stderr so `--json` on stdout stays valid. `WinRust Disk` shows the first scan issue and the number of
+  additional issues in its status line. The same limitations are listed in `plugins/rs-du/README.md`.
 
 ## Where to start for common tasks
 

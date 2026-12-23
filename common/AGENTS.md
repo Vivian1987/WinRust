@@ -22,7 +22,7 @@ Use it with `#[macro_use] extern crate winrust_common;` at the crate root.
 | `shortcuts.rs` | centralized keyboard shortcut registry (`%APPDATA%\WinRust\shortcuts.txt`), `get`/`cached`/`reload`, conflict checks; doc comment lists intentionally excluded actions and tools. Guide: `docs/agents/shortcuts.md` |
 | `reg.rs`, `startup.rs`, `svc.rs`, `proc.rs` | registry, Run/StartupApproved helpers, services, processes without starting `reg.exe` / `sc.exe` / PowerShell |
 | `journal.rs` | format of the installer's change journal (old value first); pure, with tests |
-| `mft.rs`, `mft_runs.rs` | NTFS MFT reader and data-run decoding (rust-search, wiztree, rs-du) |
+| `mft.rs`, `mft_runs.rs` | NTFS MFT reader and data-run decoding, directory-walk fallback for ReFS/other file systems (rust-search, wiztree, rs-du) |
 | `search.rs`, `content.rs`, `extract.rs` | client of the rust-search pipe, search inside files, text extraction |
 | `launch.rs`, `settings.rs`, `power.rs`, `desktop.rs`, `fg.rs`, `place.rs` | shell-less versions of what Explorer normally does |
 | `window_list.rs`, `bar_displays.rs` | which windows and displays the bar and Alt+Tab use (pure rules) |
