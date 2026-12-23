@@ -119,9 +119,10 @@ pub(super) fn menu_rows() -> (Vec<(i32, i32)>, i32) {
     let mut y = if MHEAD.with_borrow(|h| h.is_some()) { mhead_h() + 9 } else { 6 };
     // a long menu on a small or scaled screen gets lower rows instead of running off it
     let row = MITEMS.with_borrow(|m| {
-        let (heads, seps) = (m.iter().filter(|i| i.head).count() as i32, m.iter().filter(|i| i.sep).count() as i32);
+        let count = |f: fn(&MItem) -> bool| m.iter().filter(|i| f(i)).count() as i32;
+        let (heads, seps, subs) = (count(|i| i.head), count(|i| i.sep), count(|i| !i.sub.is_empty()));
         let room = (unsafe { GetSystemMetrics(SM_CYSCREEN) } - bar_h() - sc(24)) * 100 / sc(100).max(1);
-        ((room - y - 6 - MCAPTION * heads - 9 * seps) / (m.len() as i32 - heads).max(1)).clamp(22, mrow())
+        ((room - y - 6 - MCAPTION * heads - 9 * seps - MSUB * subs) / (m.len() as i32 - heads).max(1)).clamp(22, mrow())
     });
     let rows = MITEMS.with_borrow(|m| {
         m.iter()
@@ -129,7 +130,7 @@ pub(super) fn menu_rows() -> (Vec<(i32, i32)>, i32) {
                 if it.sep {
                     y += 9;
                 }
-                let h = if it.head { MCAPTION } else { row };
+                let h = if it.head { MCAPTION } else if it.sub.is_empty() { row } else { row + MSUB };
                 y += h;
                 (y - h, y)
             })

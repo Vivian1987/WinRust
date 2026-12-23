@@ -34,6 +34,12 @@ pub(super) unsafe fn panel(dc: HDC, rc: RECT, base: u32, edge: u32, rad: i32) {
     fill(dc, inset(rc, 1), base, (rad - 2).max(2));
 }
 
+/// The ground and the edge of what is switched on or chosen: `base` with a hint of the accent, the edge with more of it.
+pub(super) fn lit(base: u32) -> (u32, u32) {
+    let ground = mix(base, pal().accent, 0.2);
+    (ground, mix(ground, pal().accent, 0.6))
+}
+
 pub(super) fn inset(rc: RECT, d: i32) -> RECT {
     RECT { left: rc.left + d, top: rc.top + d, right: rc.right - d, bottom: rc.bottom - d }
 }

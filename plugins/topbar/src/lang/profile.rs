@@ -41,14 +41,23 @@ impl Profile {
         }).filter(|s| !s.is_empty()).unwrap_or_else(|| lang_short_of(self.lang.into()))
     }
 
-    unsafe fn icon(self) -> HICON {
+    /// The icon for the picker, which draws it larger than the bar. Kept for the next time the picker opens.
+    pub(super) unsafe fn shared_icon(self) -> HICON {
+        thread_local!(static ICONS: RefCell<Vec<(Profile, HICON)>> = const { RefCell::new(Vec::new()) });
+        if let Some(icon) = ICONS.with_borrow(|all| all.iter().find(|i| i.0 == self).map(|i| i.1)) { return icon }
+        let icon = self.icon(sc(20));
+        ICONS.with_borrow_mut(|all| all.push((self, icon)));
+        icon
+    }
+
+    unsafe fn icon(self, px: i32) -> HICON {
         use winrust_common::reg::{get_dword, get_text};
         let key = format!(r"HKLM\SOFTWARE\Microsoft\CTF\TIP\{{{:?}}}\LanguageProfile\0x{:08x}\{{{:?}}}", self.class, self.lang, self.id);
         let Some(path) = get_text(&key, "IconFile") else { return null_mut() };
         // Negative indices denote resource IDs.
         let index = get_dword(&key, "IconIndex").unwrap_or(0) as i32;
         let mut icon = null_mut();
-        ExtractIconExW(wide(&path).as_ptr(), index, null_mut(), &mut icon, 1);
+        PrivateExtractIconsW(wide(&path).as_ptr(), index, px, px, &mut icon, null_mut(), 1, 0);
         icon
     }
 }
@@ -92,7 +101,7 @@ impl Drop for Indicator {
 pub(super) unsafe fn update(layout: HKL) -> bool {
     let tip = active(layout);
     if CURRENT.with_borrow(|old| old.as_ref().map(|i| i.tip)) == tip { return false }
-    CURRENT.set(tip.map(|tip| Indicator { tip, name: tip.name(), icon: tip.icon() }));
+    CURRENT.set(tip.map(|tip| Indicator { tip, name: tip.name(), icon: tip.icon(sc(16)) }));
     true
 }
 

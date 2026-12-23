@@ -392,11 +392,13 @@ pub(super) unsafe fn mac_start(dc: HDC, w: i32, h: i32, hot: &dyn Fn(Act) -> boo
 }
 
 /// The menu rows of the macOS style: plain text on the glass; the row under the pointer filled in the system blue with
-/// white text (at once, as on a Mac), a check mark in front of the current choice, shortcuts in grey at the right.
-pub(super) unsafe fn mac_menu_rows(dc: HDC, rs: &[(RECT, Act)], hot: &dyn Fn(Act) -> bool, [f_txt, f_small, f_gs]: [HFONT; 3]) {
+/// white text (at once, as on a Mac), a check mark in front of the current choice, shortcuts in grey at the right. A row of
+/// two lines has its icon where the check mark would be, so it is lit when current, as in the other styles.
+pub(super) unsafe fn mac_menu_rows(dc: HDC, rs: &[(RECT, Act)], hot: &dyn Fn(Act) -> bool, [f_txt, f_small, f_gs, f_semi]: [HFONT; 4]) {
     menu_heads(dc, f_small, crate::mac::hair());
     MITEMS.with_borrow(|items| {
-        let checks = items.iter().any(|it| it.on);
+        let checks = items.iter().any(|it| it.on && it.sub.is_empty());
+        let (ground, rim) = lit(card());
         for (rc, a) in rs.iter() {
             let Act::Menu(i) = *a else { continue };
             let it = &items[i as usize];
@@ -407,8 +409,15 @@ pub(super) unsafe fn mac_menu_rows(dc: HDC, rs: &[(RECT, Act)], hot: &dyn Fn(Act
             let lit = hot(*a) || hot(Act::MenuClose(i));
             if lit {
                 fill(dc, rc, if it.danger { BAD } else { pal().accent }, sc(10));
+            } else if it.on && !it.sub.is_empty() {
+                panel(dc, rc, ground, rim, sc(10));
             }
             let ink = |c: u32| if lit { rgb(255, 255, 255) } else { c };
+            if !it.sub.is_empty() {
+                let dim = if lit { mix(rgb(255, 255, 255), pal().accent, 0.25) } else { pal().dim };
+                menu_two_lines(dc, rc, it, (ink(pal().text), dim), [f_semi, f_small]);
+                continue;
+            }
             let mut lx = rc.left + if checks { sc(26) } else { sc(12) };
             if it.on {
                 SelectObject(dc, f_gs);

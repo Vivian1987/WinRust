@@ -135,6 +135,16 @@ pub fn get_text(path: &str, name: &str) -> Option<String> {
     raw(path, Some(name)).and_then(|(ty, b)| text(ty, &b))
 }
 
+/// The strings of a REG_MULTI_SZ value; empty when it is missing or of another type.
+pub fn get_multi(path: &str, name: &str) -> Vec<String> {
+    raw(path, Some(name)).filter(|(ty, _)| *ty == 7).map(|(_, b)| multi(&b)).unwrap_or_default()
+}
+
+fn multi(b: &[u8]) -> Vec<String> {
+    let u: Vec<u16> = b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
+    u.split(|&c| c == 0).filter(|s| !s.is_empty()).map(String::from_utf16_lossy).collect()
+}
+
 /// Writes a REG_SZ value natively (`name` "" = the key's default value). true when the write worked.
 pub fn set_text(path: &str, name: &str, value: &str) -> bool {
     use windows_sys::Win32::System::Registry::*;
@@ -213,6 +223,13 @@ pub fn user_args(args: &[&str]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn splits_a_multi_string() {
+        let bytes: Vec<u8> = "en-US\0ja\0\0".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        assert_eq!(multi(&bytes), ["en-US", "ja"]);
+        assert!(multi(&[]).is_empty());
+    }
 
     #[test]
     fn aims_hkcu_at_the_given_user() {

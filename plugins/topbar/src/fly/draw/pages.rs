@@ -28,8 +28,8 @@ pub(super) unsafe fn paint_quick(dc: HDC, k: Kind, w: i32, h: i32, f_txt: HFONT,
             }
             let on = states[i];
             // the whole tile takes a hint of the accent when the switch is on, and its edge follows suit
-            let base = if on { mix(card, pal().accent, 0.2) } else { card };
-            panel(dc, full, base, if on { mix(base, pal().accent, 0.6) } else { edge(base) }, sc(20));
+            let (base, rim) = if on { lit(card) } else { (card, edge(card)) };
+            panel(dc, full, base, rim, sc(20));
             g(Act::Tile(i as u8), inset(full, 2), base, mix(base, pal().text, 0.05), sc(18));
             // the round icon badge: lit in the accent when on
             let badge = r(tl + 10, tt + 10, tl + 44, tt + 44);
@@ -698,7 +698,7 @@ pub(super) unsafe fn paint_menu(dc: HDC, k: Kind, w: i32, f_txt: HFONT, f_small:
         });
         let rs = rects(k);
         if crate::mac() {
-            mac_menu_rows(dc, &rs, &hot, [f_txt, f_small, f_gs]);
+            mac_menu_rows(dc, &rs, &hot, [f_txt, f_small, f_gs, f_semi]);
         } else {
             menu_heads(dc, f_small, pal().line);
         }
@@ -710,6 +710,18 @@ pub(super) unsafe fn paint_menu(dc: HDC, k: Kind, w: i32, f_txt: HFONT, f_small:
                     fill(dc, RECT { left: rc.left + sc(6), top: rc.top - sc(5), right: rc.right - sc(6), bottom: rc.top - sc(5) + 1 }, pal().line, 0);
                 }
                 let col = if it.danger { BAD } else { pal().text };
+                if !it.sub.is_empty() {
+                    let row = RECT { top: rc.top + sc(1), bottom: rc.bottom - sc(1), ..*rc };
+                    if it.on {
+                        let (base, rim) = lit(card());
+                        panel(dc, row, base, rim, sc(12));
+                        g(*a, inset(row, 2), base, mix(base, pal().text, 0.05), sc(10));
+                    } else {
+                        g(*a, row, pal().bg, pal().hover, sc(12));
+                    }
+                    menu_two_lines(dc, row, it, (pal().text, pal().dim), [f_semi, f_small]);
+                    continue;
+                }
                 // the row stays lit while the pointer is on its ×
                 let lit = hot(*a) || hot(Act::MenuClose(i));
                 glow(dc, rc.top * 4096 + rc.left + 1_000_000, lit, *rc, pal().bg, if it.danger { mix(pal().bg, BAD, 0.22) } else { pal().hover }, sc(8));
@@ -741,6 +753,35 @@ pub(super) unsafe fn paint_menu(dc: HDC, k: Kind, w: i32, f_txt: HFONT, f_small:
                 text(dc, &it.label, RECT { left: lx, right: rx - match it.hint.chars().count() { 0 => 0, 1..=2 => sc(20), _ => sc(96) }, ..*rc }, if it.on { pal().accent } else { col }, DT_LEFT);
             }
         });
+}
+
+/// What a two-line row says: its icon, or its tag (in two lines when it has a second), in a column at the left; then the name
+/// and `sub` under it. `ink` is for the names, `dim` for the lines under them.
+pub(super) unsafe fn menu_two_lines(dc: HDC, rc: RECT, it: &MItem, (ink, dim): (u32, u32), [f_semi, f_small]: [HFONT; 2]) {
+    let mid = (rc.top + rc.bottom) / 2;
+    let upper = |left: i32, right: i32| RECT { left, right, top: mid - sc(18), bottom: mid };
+    let lower = |left: i32, right: i32| RECT { left, right, top: mid - sc(1), bottom: mid + sc(17) };
+    let (l, m) = (rc.left + sc(6), rc.left + sc(52));
+    if !it.icon.is_null() {
+        let px = sc(20);
+        let (x, y) = ((l + m - px) / 2, mid - px / 2);
+        if crate::mac() {
+            crate::mac::draw_icon(dc, it.icon, x as f32, y as f32, px as f32, 0.0);
+        } else {
+            DrawIconEx(dc, x, y, it.icon, px, px, 0, null_mut(), DI_NORMAL);
+        }
+    }
+    let tag = it.icon.is_null();
+    SelectObject(dc, f_semi);
+    text(dc, &it.label, upper(rc.left + sc(60), rc.right - sc(8)), ink, DT_LEFT);
+    if tag {
+        text(dc, &it.tag.0, if it.tag.1.is_empty() { RECT { left: l, right: m, ..rc } } else { upper(l, m) }, ink, DT_CENTER);
+    }
+    SelectObject(dc, f_small);
+    text(dc, &it.sub, lower(rc.left + sc(60), rc.right - sc(8)), dim, DT_LEFT);
+    if tag && !it.tag.1.is_empty() {
+        text(dc, &it.tag.1, lower(l, m), dim, DT_CENTER);
+    }
 }
 
 pub(super) unsafe fn cached_icon(wpath: &[u16], px: i32) -> HICON {

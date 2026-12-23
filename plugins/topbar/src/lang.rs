@@ -123,12 +123,17 @@ pub(crate) fn layout_short(klid: &str, lang_short: &str) -> String {
     if variant == 0 {
         return lang_short.to_string();
     }
+    keyboard_tag(klid).unwrap_or_else(|| lang_short.to_string())
+}
+
+/// A keyboard's short tag from its layout DLL: `KBDUK` → `UK`, `KBDROPR` → `ROP`.
+fn keyboard_tag(klid: &str) -> Option<String> {
     let file = winrust_common::reg::get_text(&klid_path(klid), "Layout File").unwrap_or_default();
     let stem = file.rsplit(['\\', '/']).next().unwrap_or(&file);
     let stem = stem.strip_suffix(".dll").or_else(|| stem.strip_suffix(".DLL")).unwrap_or(stem);
     let body = stem.strip_prefix("KBD").or_else(|| stem.strip_prefix("kbd")).unwrap_or(stem);
     let tag: String = body.chars().take(3).collect::<String>().to_uppercase();
-    if tag.len() >= 2 { tag } else { lang_short.to_string() }
+    (tag.len() >= 2).then_some(tag)
 }
 
 fn lang_short_of(lang: u32) -> String {
@@ -136,6 +141,39 @@ fn lang_short_of(lang: u32) -> String {
     let n = unsafe { GetLocaleInfoW(lang, 3, b.as_mut_ptr(), 16) }.max(1) as usize - 1; // LOCALE_SABBREVLANGNAME
     let s = String::from_utf16_lossy(&b[..n]).to_uppercase();
     if s == "ENU" { "ENG".into() } else { s }
+}
+
+/// The language's name as Windows' own switcher says it: by the tag it has in the user's language list, where a language
+/// chosen without a region ("ja") is not named after one ("Japanese", not "Japanese (Japan)").
+fn language_name(lang: u16) -> String {
+    let listed = winrust_common::reg::get_multi(r"HKCU\Control Panel\International\User Profile", "Languages");
+    let tag = listed.into_iter().map(|t| wide(&t)).find(|t| unsafe { LocaleNameToLCID(t.as_ptr(), 0) } as u16 == lang);
+    let mut b = [0u16; 128];
+    let n = unsafe {
+        match tag {
+            Some(t) => GetLocaleInfoEx(t.as_ptr(), 2, b.as_mut_ptr(), 128), // LOCALE_SLOCALIZEDDISPLAYNAME
+            None => GetLocaleInfoW(lang.into(), 2, b.as_mut_ptr(), 128),
+        }
+    };
+    String::from_utf16_lossy(&b[..n.max(1) as usize - 1])
+}
+
+/// The picker's row of an input method, told the way Windows' own switcher does: the language, under it the keyboard or the
+/// IME; at the left the IME's icon or the language's tag, with the keyboard's when the language has several.
+unsafe fn picker_row((layout, tip): Choice, several: bool) -> fly::MItem {
+    let bits = layout as usize as u32;
+    let lang = bits as u16;
+    // an IME's layout is its language's own; one of another language's (a US keyboard for Chinese) is a plain keyboard
+    let tip = tip.or_else(|| match profile::enabled(lang)[..] { [one] if bits >> 16 == lang as u32 => Some(one), _ => None });
+    let row = fly::MItem::new(language_name(lang));
+    let short = lang_short_of(lang.into());
+    if let Some(tip) = tip {
+        return row.two_lines(tip.name(), tip.shared_icon(), (short, String::new()));
+    }
+    let keyboard = layout_names(layout).0;
+    let sub = tf!("Раскладка: {keyboard}", "{keyboard} keyboard", ja: "{keyboard} キーボード", pt: "Teclado {keyboard}", zh: "{keyboard} 键盘", es: "Teclado {keyboard}", de: "Tastatur: {keyboard}", fr: "Clavier {keyboard}", tr: "{keyboard} klavyesi", tw: "{keyboard} 鍵盤", uk: "Розкладка: {keyboard}");
+    let which = if several { klid_of(bits).and_then(|k| keyboard_tag(&k)).unwrap_or_default() } else { String::new() };
+    row.two_lines(sub, null_mut(), (short, which))
 }
 
 /// Keyboard layout name and its short tag ("ROP", "ITA", …).
@@ -245,15 +283,18 @@ unsafe extern "system" fn menu_pick_tick(bar: HWND, _: u32, _: usize, _: u32) {
 
 /// The input language picker above the language button.
 pub(crate) unsafe fn lang_menu(bar: HWND) {
+    picker(tip_cx(&bar_layout(bar), LANG), bar);
+}
+
+/// The picker centered on screen x `cx`.
+pub(crate) unsafe fn picker(cx: i32, bar: HWND) {
     let target = MenuTarget::capture();
     let (list, cur) = choices(false);
-    let mut items: Vec<fly::MItem> = list.iter().map(|&k| {
-        let (name, short) = k.1.map_or_else(|| layout_names(k.0), |tip| (tip.name(), String::new()));
-        fly::MItem::new(name).on(k == cur).hint(short)
-    }).collect();
+    let several = |k: HKL| list.iter().filter(|o| o.0 as u16 == k as u16).count() > 1;
+    let mut items: Vec<fly::MItem> = list.iter().map(|&k| picker_row(k, several(k.0)).on(k == cur)).collect();
     items.push(fly::MItem::new(t!("Параметры клавиатуры", "Keyboard settings", ja: "キーボード設定", pt: "Configurações do teclado", zh: "键盘设置", es: "Configuración del teclado", fr: "Paramètres du clavier", tw: "鍵盤設定", uk: "Параметри клавіатури")).sep());
     let head = (null_mut(), "\u{E775}", t!("Язык ввода", "Input language", ja: "入力言語", pt: "Idioma de entrada", zh: "输入语言", es: "Idioma de entrada", de: "Eingabesprache", fr: "Langue de saisie", tr: "Giriş dili", tw: "輸入語言", uk: "Мова вводу").to_string(), t!("Win+Пробел — следующий", "Win+Space — next one", ja: "Win+Space — 次の言語", pt: "Win+Espaço — o próximo", zh: "Win+Space — 下一个", es: "Win+Espacio — el siguiente", de: "Win+Leertaste — nächste", fr: "Win+Espace — suivante", tr: "Win+Space - sonraki dil", tw: "Win+Space — 下一個", uk: "Win+Пробіл — наступна").to_string());
-    fly::menu(tip_cx(&bar_layout(bar), LANG), Some(head), items, move |i| match list.get(i) {
+    fly::menu(cx, Some(head), items, move |i| match list.get(i) {
         Some(&k) => queue_menu_pick(bar, target, k),
         None if winrust_common::settings::explorer_shell() => open(&wide("ms-settings:keyboard-advanced")),
         // without Explorer the page needs the shell borrowed and could open a file window instead (#328): the classic
@@ -457,7 +498,7 @@ thread_local! {
 
 #[cfg(test)]
 mod tests {
-    use super::{KlidHint, klid_hint, layout_short};
+    use super::{KlidHint, keyboard_tag, klid_hint, layout_short};
 
     #[test]
     fn klid_hint_uses_layout_half_not_only_language() {
@@ -477,6 +518,13 @@ mod tests {
         assert_eq!(layout_short("00020418", "ROM"), "ROP");
         assert_eq!(layout_short("00010418", "ROM"), "ROS");
         assert_eq!(layout_short("00000410", "ITA"), "ITA");
+    }
+
+    #[test]
+    fn two_keyboards_of_one_language_have_tags_of_their_own() {
+        assert_eq!(keyboard_tag("00000409").as_deref(), Some("US"));
+        assert_eq!(keyboard_tag("00000809").as_deref(), Some("UK"));
+        assert_eq!(keyboard_tag("no such layout"), None);
     }
 }
 

@@ -760,10 +760,13 @@ pub fn init(hi: HINSTANCE) {
 }
 
 /// One row of a menu flyout: a label (with a window's icon when it stands for a window), a dim keyboard hint on the right,
-/// a dot when it is the current choice, red when it destroys something, a separator line above it when `sep`.
+/// a dot when it is the current choice, red when it destroys something, a separator line above it when `sep`. With `sub` it
+/// is a taller row of two lines, its icon or tag in a column at the left, lit like a tile of the quick panel when current.
 pub struct MItem {
     pub icon: HICON,
     pub label: String,
+    pub sub: String,
+    pub tag: (String, String), // the short name a two-line row shows without an icon, and what tells it from its namesakes
     pub hint: std::borrow::Cow<'static, str>,
     pub on: bool,
     pub danger: bool,
@@ -774,7 +777,7 @@ pub struct MItem {
 
 impl MItem {
     pub fn new(label: impl Into<String>) -> Self {
-        MItem { icon: null_mut(), label: label.into(), hint: "".into(), on: false, danger: false, sep: false, close: false, head: false }
+        MItem { icon: null_mut(), label: label.into(), sub: String::new(), tag: Default::default(), hint: "".into(), on: false, danger: false, sep: false, close: false, head: false }
     }
     pub fn head(label: impl Into<String>) -> Self {
         MItem { head: true, ..MItem::new(label) }
@@ -785,6 +788,10 @@ impl MItem {
     }
     pub fn hint(mut self, h: impl Into<std::borrow::Cow<'static, str>>) -> Self {
         self.hint = h.into();
+        self
+    }
+    pub fn two_lines(mut self, sub: String, icon: HICON, tag: (String, String)) -> Self {
+        (self.sub, self.icon, self.tag) = (sub, icon, tag);
         self
     }
     pub fn on(mut self, on: bool) -> Self {
@@ -813,6 +820,7 @@ thread_local! {
 }
 const MW: i32 = 272; // menu width
 const MROW: i32 = 38;
+const MSUB: i32 = 14; // how much taller a row of two lines is
 const MHEAD_H: i32 = 58;
 
 thread_local! {
@@ -2611,6 +2619,20 @@ mod tests {
             assert!(hit == Some(Act::Menu(i)), "the rest of the row still activates the window");
         }
         assert!(at(Act::MenuClose(2)).is_none(), "only window rows");
+        MITEMS.set(Vec::new());
+    }
+
+    #[test]
+    fn a_row_of_two_lines_is_taller_and_the_others_keep_their_height() {
+        use super::{menu_rows, MItem, MHEAD, MITEMS, MSUB};
+        MHEAD.set(None);
+        let two = || MItem::new("English").two_lines("US".into(), std::ptr::null_mut(), ("ENG".into(), String::new()));
+        MITEMS.set(vec![two(), two(), MItem::new("Settings").sep()]);
+        let (rows, h) = menu_rows();
+        let height = |i: usize| rows[i].1 - rows[i].0;
+        assert_eq!((height(0), height(1)), (height(2) + MSUB, height(2) + MSUB));
+        assert_eq!(rows[1].0, rows[0].1, "no gap between rows");
+        assert!(rows[2].0 > rows[1].1 && h > rows[2].1, "the separator's room, then the panel's foot");
         MITEMS.set(Vec::new());
     }
 
