@@ -434,6 +434,7 @@ pub(super) fn load_and_show(h: HWND) {
         save(); // normalize: a fresh install writes an empty file, so a later first save has something to grow from
     }
     refresh_folder_sheets(); // a mirror sheet's items are a runtime cache of its saved folder; fill it before painting
+    prune_missing_item_members();
     let idxs: Vec<usize> = FENCES.lock().map(|f| (0..f.len()).collect()).unwrap_or_default();
     for i in idxs { show(h, i); }
 }
@@ -469,6 +470,7 @@ fn show(h: HWND, i: usize) {
     };
     if !hwnd.is_null() {
         unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, i as isize) };
+        lower_fence(hwnd);
         register_drop(hwnd as isize, i);
         if let Ok(f) = FENCES.lock() { if let Some(f) = f.get(i) { f.hwnd.set(hwnd as isize); } }
         apply_opacity(hwnd);
@@ -483,8 +485,9 @@ pub(super) fn apply_opacity(hwnd: HWND) {
 /// Every fence takes the bar's current opacity and colour: the desktop's 2 s tick calls it.
 pub(super) fn refresh_look() {
     refresh_folder_sheets(); // mapped folders also pick up added/removed files on this periodic refresh
+    prune_missing_item_members(); // Shell delete/cut/rename from an item menu removes or renames the real desktop file
     let hwnds: Vec<isize> = FENCES.lock().map(|f| f.iter().map(|f| f.hwnd.get()).collect()).unwrap_or_default();
-    for hwnd in hwnds { if hwnd != 0 { apply_opacity(hwnd as *mut _); unsafe { InvalidateRect(hwnd as *mut _, ptr::null(), 0) }; } }
+    for hwnd in hwnds { if hwnd != 0 { lower_fence(hwnd as *mut _); apply_opacity(hwnd as *mut _); unsafe { InvalidateRect(hwnd as *mut _, ptr::null(), 0) }; } }
 }
 
 // (the former self-probe on the 2 s timer is gone: the UI thread probing itself proved nothing; the independent
@@ -704,6 +707,12 @@ fn marquee_hits(sheet: &Sheet, client_width: i32, start: POINT, end: POINT) -> V
     hits
 }
 
+/// Default tab title for a newly mapped folder: its own final path component (e.g. `项目资料`), so the mirror is
+/// recognizable without the user renaming the blank sheet first. Drive roots have no file name and keep the title.
+fn folder_sheet_title(folder: &Path) -> Option<String> {
+    folder.file_name().map(|n| n.to_string_lossy().into_owned()).filter(|n| !n.is_empty())
+}
+
 /// Reads a mirrored folder's direct children for its sheet. `std::fs::read_dir` follows the sync-root / reparse paths
 /// used by OneDrive and lists cloud-placeholder names without downloading file contents. Names are sorted
 /// case-insensitively so the wall does not reshuffle between enumerations. None on an unavailable folder: the caller
@@ -736,6 +745,33 @@ fn refresh_folder_sheets() {
             for (k, sh) in f.sheets.iter_mut().enumerate() {
                 if sh.folder.is_none() { continue; }
                 if refresh_sheet_folder(sh) {
+                    dirty = true;
+                    if k == f.active { active_changed = true; }
+                }
+            }
+            if active_changed { f.sel.borrow_mut().clear(); }
+            if dirty { changed.push(f.hwnd.get()); }
+        }
+    }
+    invalidate_hwnds(&changed);
+}
+
+/// Drops item-sheet members whose real desktop file no longer exists (deleted, cut/moved or renamed through a Shell
+/// menu opened from the fence). They were only references, so keeping a ghost icon after a successful Shell verb
+/// would misrepresent the filesystem. The timer reconciles shortly after the Shell's asynchronous verb completes.
+fn prune_missing_item_members() {
+    let dirs: Vec<PathBuf> = sh::desktop_dirs();
+    if dirs.is_empty() { return; }
+    let mut changed = vec![];
+    if let Ok(mut fences) = FENCES.lock() {
+        for f in fences.iter_mut() {
+            let mut dirty = false;
+            let mut active_changed = false;
+            for (k, sh) in f.sheets.iter_mut().enumerate() {
+                if sh.folder.is_some() { continue; }
+                let before = sh.items.len();
+                sh.items.retain(|name| dirs.iter().any(|d| d.join(name).exists()));
+                if sh.items.len() != before {
                     dirty = true;
                     if k == f.active { active_changed = true; }
                 }
@@ -896,6 +932,15 @@ impl Drop for Scratch {
     fn drop(&mut self) {
         unsafe { SelectObject(self.dc, self.old); DeleteDC(self.dc); DeleteObject(self.bmp); }
     }
+}
+
+/// Decodes the signed client x/y packed into a mouse message's lParam. Both halves must be extracted independently.
+fn mouse_point(lp: LPARAM) -> POINT { POINT { x: lp as i16 as i32, y: (lp >> 16) as i16 as i32 } }
+
+/// Keeps a fence just above its desktop owner but below every ordinary application window. An owned popup can be
+/// raised by activation/focus on its own; placing it at the bottom of the z-order keeps wallpaper widgets wallpaper-level.
+fn lower_fence(h: HWND) {
+    unsafe { let _ = SetWindowPos(h, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER); }
 }
 
 /// Paints the fence: body and tabs at the bar's opacity, text and icons opaque with a shadow, through the compositor.
@@ -1147,31 +1192,49 @@ const M_UNMAP: usize = 4;
 const M_ICONS: usize = 5;
 const M_LIST: usize = 6;
 const M_DELETE: usize = 11;
-const M_OPEN: usize = 20;
-const M_OUT: usize = 21;
 const M_RENAME: usize = 22;
+/// Top entry added to the Shell's own file menu for members of a WinRust item sheet (not a mirrored folder).
+const SHELL_RELEASE_ID: u32 = 0x901C;
 
 /// The icon size menu ids in desktop preset order (7..=10).
 const SIZES: [(usize, u32); 4] = [(7, 75), (8, 85), (9, 100), (10, 125)];
 
+/// The filesystem paths of the selected fence items, in display order, and whether this is an items sheet whose
+/// membership can be released. A folder mirror returns real files under that folder; a pane/namespace row returns none.
+fn selected_item_paths(i: usize, selected: &[usize]) -> (Vec<PathBuf>, bool) {
+    FENCES.lock().ok().and_then(|f| {
+        let f = f.get(i)?;
+        let s = f.sheets.get(f.active)?;
+        let paths = selected.iter().filter_map(|&k| s.items.get(k).map(|name| item_path(s, name))).collect();
+        Some((paths, s.dir().is_none()))
+    }).unwrap_or((vec![], false))
+}
+
+/// Right-click on one or more fence items opens the real Shell context menu for those exact filesystem paths, so the
+/// registered verbs of each file type (7-Zip, Office, Open with, Send to, Properties, …) are available. Multiple
+/// selected items are passed together, as Explorer does. The owner desktop window hosts the menu and post-menu
+/// work, exactly like the desktop's own item menu. Ordinary item sheets also get one WinRust entry on top to release
+/// the selected icons back to the desktop; mirrored files stay in their folder and have no such entry.
 unsafe fn item_menu(h: HWND, i: usize, k: usize, at: POINT) {
     unsafe {
-    let m = CreatePopupMenu();
-    menu::item(m, M_OPEN, "\u{E8A7}", t!("打开", "Open", ja: "開く", pt: "Abrir", zh: "打开", es: "Abrir", de: "Öffnen", fr: "Ouvrir", tr: "Aç", tw: "開啟", ko: "열기"), false);
-    let in_folder = FENCES.lock().map(|f| f.get(i).is_some_and(|f| f.sheets.get(f.active).is_some_and(|s| s.dir().is_some()))).unwrap_or(false);
-    if !in_folder { menu::item(m, M_OUT, "\u{EE49}", t!("移出到桌面", "Move back to the desktop", ja: "デスクトップへ戻す", pt: "Devolver à área de trabalho", zh: "移出到桌面", es: "Devolver al escritorio", de: "Zurück auf den Desktop", fr: "Renvoyer au bureau", tr: "Masaüstüne geri koy", tw: "移出到桌面", ko: "바탕 화면으로 꺼내기"), false); }
-    let id = menu::track_at(h, m, Some(at)) as usize;
-    // Right-clicking a member of a multi-selection keeps it, so every command here acts on the whole selection.
+    // Right-clicking a member of a multi-selection keeps it, so every command acts on the whole selection.
     let selected = {
         let chosen = selection_indices(i);
         if chosen.is_empty() { vec![k] } else { chosen }
     };
-    if id == M_OPEN {
-        open_items(h, i, &selected);
-    } else if id == M_OUT {
-        release_items(h, i, &selected);
+    let (paths, items_sheet) = selected_item_paths(i, &selected);
+    if paths.is_empty() { return; }
+    let owner = GetWindow(h, GW_OWNER);
+    let shell_host = if owner.is_null() { h } else { owner };
+    let mut extra: Vec<(u32, &str)> = vec![];
+    if items_sheet {
+        extra.push((SHELL_RELEASE_ID, t!("移出到桌面", "Move back to the desktop", ja: "デスクトップへ戻す", pt: "Devolver à área de trabalho", zh: "移出到桌面", es: "Devolver al escritorio", de: "Zurück auf den Desktop", fr: "Renvoyer au bureau", tr: "Masaüstüne geri koy", tw: "移出到桌面", ko: "바탕 화면으로 꺼내기")));
     }
-    // track_at destroyed the menu already
+    // `undoable = false`: these are real desktop / mirrored-folder files, so the Shell invokes its own verbs directly.
+    // A mirrored folder refreshes on the next tick; item-sheet membership is reconciled against the filesystem too.
+    if let Ok(sh::MenuChoice::Custom(id)) = sh::show(shell_host, &paths, &extra, Some(at), false) {
+        if id == SHELL_RELEASE_ID { release_items(h, i, &selected); }
+    }
     }
 }
 
@@ -1229,11 +1292,19 @@ unsafe fn bg_menu(h: HWND, i: usize, at: POINT) {
     }
     if want_map {
         if let Some(dir) = pick_folder(GetParent(h)) {
-            let names = folder_names(Path::new(&dir)).unwrap_or_default();
-            trace(&format!("fence{i} map folder {dir:?}: {} entries", names.len()));
+            let folder = PathBuf::from(&dir);
+            let names = folder_names(&folder).unwrap_or_default();
+            let title = folder_sheet_title(&folder);
+            trace(&format!("fence{i} map folder {dir:?}: {} entries, title={title:?}", names.len()));
             if let Ok(mut f) = FENCES.lock() {
                 if let Some(f) = f.get_mut(i) {
-                    if let Some(s) = f.sheets.get_mut(f.active) { s.folder = Some(PathBuf::from(&dir)); s.items = names; f.sel.borrow_mut().clear(); changed = true; }
+                    if let Some(s) = f.sheets.get_mut(f.active) {
+                        s.folder = Some(folder);
+                        s.items = names;
+                        if let Some(title) = title { s.title = title; }
+                        f.sel.borrow_mut().clear();
+                        changed = true;
+                    }
                 }
             }
         }
@@ -1553,7 +1624,7 @@ unsafe fn update_sheet_drag_move(h: HWND, i: usize, lp: LPARAM) -> bool {
 /// Live rubber-band update while the fence holds capture. Replaces the selection with the items touched by the current
 /// rectangle (or none while the rectangle has no area), and repaints the fence to move the outline and highlights.
 unsafe fn update_marquee_move(h: HWND, i: usize, lp: LPARAM) -> bool {
-    let pt = POINT { x: lp as i16 as i32, y: lp as i16 as i32 };
+    let pt = mouse_point(lp);
     let current = {
         let mut g = MARQUEE.lock().unwrap_or_else(|e| e.into_inner());
         let Some(m) = g.as_mut() else { return false };
@@ -1753,8 +1824,17 @@ unsafe extern "system" fn fence_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
         // layered pixels hold there. lParam is in SCREEN coordinates, while the window size is in client pixels.
         // Only the outer grip resizes; the title bar stays client area for the fence's own move tracking (a drag
         // that ends over another fence merges into it), including the blank space after the tabs and "+".
+        // Activation from a click or SetFocus may try to raise an owned popup above normal applications. A fence is a
+        // wallpaper-level widget: clamp every z-order change back to the bottom of the non-bottommost windows.
+        WM_WINDOWPOSCHANGING => {
+            if lp != 0 {
+                let pos = &mut *(lp as *mut WINDOWPOS);
+                if pos.flags & SWP_NOZORDER == 0 { pos.hwndInsertAfter = HWND_BOTTOM; }
+            }
+            0
+        }
         WM_NCHITTEST => {
-            let screen = POINT { x: lp as i16 as i32, y: (lp >> 16) as i16 as i32 };
+            let screen = mouse_point(lp);
             let mut origin = POINT { x: 0, y: 0 };
             ClientToScreen(h, &mut origin);
             let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
@@ -1790,7 +1870,8 @@ unsafe extern "system" fn fence_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
         }
         WM_LBUTTONDOWN => {
             SetFocus(h);
-            let pt = POINT { x: lp as i16 as i32, y: (lp >> 16) as i16 as i32 };
+            lower_fence(h); // focus must not bring a fence over application windows
+            let pt = mouse_point(lp);
             let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
             GetClientRect(h, &mut rc);
             // the live client size, not the saved one: the two drift apart while a drag is in progress
@@ -2520,5 +2601,23 @@ mod tests {
         assert!(!refresh_sheet_folder(&mut sh));
         assert_eq!(sh.items, before);
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn mouse_packets_decode_signed_x_and_y_independently() {
+        let pack = |x: i16, y: i16| (((y as u16 as u32) << 16) | x as u16 as u32) as isize;
+        let p = mouse_point(pack(123, 456));
+        assert_eq!((p.x, p.y), (123, 456)); // the old marquee bug reused x for y
+        let p = mouse_point(pack(-20, -30)); // captured drags outside the window have negative client coordinates
+        assert_eq!((p.x, p.y), (-20, -30));
+        let p = mouse_point(pack(-20, 456));
+        assert_eq!((p.x, p.y), (-20, 456));
+    }
+
+    #[test]
+    fn a_mapped_sheet_defaults_its_title_to_the_folder_name() {
+        assert_eq!(folder_sheet_title(Path::new(r"D:\OneDrive\项目资料")).as_deref(), Some("项目资料"));
+        assert_eq!(folder_sheet_title(Path::new(r"D:\OneDrive\项目资料\")).as_deref(), Some("项目资料"));
+        assert_eq!(folder_sheet_title(Path::new(r"C:\")), None); // drive roots have no final component
     }
 }
