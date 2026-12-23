@@ -573,8 +573,8 @@ pub(crate) unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM,
         let c = &*(lp as *const Cds);
         if c.dw == 1 && c.cb as usize >= TRAY_DATA && !c.p.is_null() {
             let (ok, changed) = tray_msg(std::slice::from_raw_parts(c.p, c.cb as usize));
-            second::invalidate(); // the icons kept on the other monitors' bars
             if changed {
+                second::invalidate(); // the icons kept on the other monitors' bars
                 crate::icon_contrast::clear_cache(); // replaced or removed icons may free handles the next icon reuses
                 let bar = BAR.load(Relaxed) as HWND;
                 if IsWindowVisible(TRAYFLY.get()) != 0 {
