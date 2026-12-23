@@ -450,6 +450,7 @@ pub(super) unsafe fn run_cmd(hwnd: HWND, label: &str, cmd: Cmd) {
                         }
                     }
                     Cmd::DefenderUri(uri) => security::open_uri(hwnd, uri),
+                    Cmd::ThemesPage => security::open_uri(hwnd, "ms-settings:personalization-theme"),
                     Cmd::SecToggle(kind) => security::toggle_defender(hwnd, kind),
                     Cmd::AddExclusion => {
                         if let Some(folder) = sys::pick_folder(hwnd) {

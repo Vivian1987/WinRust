@@ -111,6 +111,9 @@ pub(super) fn icon_of(p: &PathBuf, dir: bool) -> i32 {
         unsafe { SHGetStockIconInfo(id, SHGSI_SYSICONINDEX, &mut si) };
         return si.iSysImageIndex;
     }
+    // the desktop's namespace rows (This PC, Network, Control Panel): stock icons, and the Control Panel from its
+    // control.exe — the whole rule lives in desk_sys.rs
+    if let Some(i) = namespace_icon(p) { return i; }
     let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     // a folder customized by desktop.ini is marked read-only or system: only those need the disk (#629)
     let custom = dir && {
@@ -179,6 +182,9 @@ fn strip_link_ext(name: &str) -> &str {
 /// Display text of a row: shortcuts always hide their `.lnk` / `.url` / `.pif` extension (matching Explorer),
 /// and desktop rows also reduce public-desktop paths to the file name and localize the Recycle Bin.
 pub(super) fn shown_name(name: &str, desktop: bool) -> String {
+    if desktop {
+        if let Some(n) = display_name(name) { return n; } // the namespace rows other than the Recycle Bin (desk_sys.rs)
+    }
     display_label(name, desktop, ui::searching())
 }
 

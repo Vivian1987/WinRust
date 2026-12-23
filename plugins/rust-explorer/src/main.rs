@@ -48,6 +48,7 @@ mod desk_thumbs; // desktop file thumbnails loaded in the background (#1109)
 mod desk_metrics; // icon / cell / label numbers for the desktop size presets (pure, tested without Windows)
 mod places;
 mod desktop;
+mod desk_sys; // desktop system rows and Windows desktop-icon-settings linkage
 mod newfile; // "New" submenu: registry ShellNew file types with their icons, plus "New file type…"
 mod layouts; // desktop icon history, manual checkpoints and undo restore
 mod listing;
@@ -72,6 +73,7 @@ mod wm;
 use wm::{WM_DESKCHANGED, WM_DESTHUMB, WM_DIRSIZE, WM_GO, WM_JOB, WM_LABEL_FULL, WM_LOOK, WM_NAV, WM_NET, WM_RENAMED, WM_RETRY, WM_SEARCH, WM_SELECT, WM_TAB, WM_TAB_DRAG, WM_TAB_DRAG_LEAVE, WM_TAB_MOVE, WM_THUMB};
 use places::*;
 use desktop::*;
+use desk_sys::*;
 use listing::*;
 use actions::*;
 use undo::*;
@@ -708,6 +710,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                 if set_desktop_spacing(list) { reload(h); }
                 desk::check_live(h, list);
                 follow_bin(list);
+                follow_sysicons(h); // the desktop icon checkboxes of Personalization -> Themes drive our rows
                 0
             }
             // Alt+F4 on the desktop or its icon list (Windows passes it up to us) ends up here. Like Explorer's desktop it
