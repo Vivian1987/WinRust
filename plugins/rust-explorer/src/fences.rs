@@ -1146,17 +1146,19 @@ unsafe fn paint(h: HWND, i: usize) {
         }
         let (ix, iy, ipx) = if big { let px = sc(sh.px()); (x + (cw - px) / 2, y + sc(4), px) } else { (x + sc(3), y + (sc(ROW) - sc(16)) / 2, sc(16)) };
         if idx >= 0 {
-            let hicon = desk_icons::build_hd_hicon(idx, ipx);
-            if !hicon.is_null() {
+            // Draw the cached high-DPI GpBitmap directly. The old HICON round-trip (GpBitmap -> GDI HICON -> GpBitmap
+            // through GdipCreateBitmapFromHICON) dropped most of a shell-provided RGBA icon's pixels; Notepad--'s
+            // blue document icon became only its thin outline. This is the same cached bitmap the desktop paints.
+            let gp = desk_icons::ensure_cached(idx, ipx);
+            if !gp.is_null() {
                 if let Some(sc_) = Scratch::new(ipx, ipx) {
-                    draw_icon_gp(sc_.dc, hicon, 0, 0, ipx);
+                    draw_cached_icon_gp(sc_.dc, gp, ipx);
                     let px = sc_.pixels();
                     drop(sc_);
                     let shadow: Vec<u32> = px.iter().map(|p| { let a = (p >> 24) & 255; (a / 2) << 24 }).collect();
                     for (dx, dy) in [(1, 1), (-1, 1), (1, -1), (-1, -1)] { surf.over(&shadow, ipx, ipx, ix + dx, iy + dy); }
                     surf.over(&px, ipx, ipx, ix, iy);
                 }
-                DestroyIcon(hicon);
             }
         }
         let label = crate::shown_name(name, true);
@@ -1239,18 +1241,16 @@ unsafe fn draw_text_gp(dc: HDC, s: &str, r: RECT, colorref: u32, left: bool) {
     }
 }
 
-/// Draws an icon with GDI+ onto a scratch DC at (x, y), `px` square.
-unsafe fn draw_icon_gp(dc: HDC, hicon: HICON, x: i32, y: i32, px: i32) {
+/// Copies an already-sized premultiplied RGBA icon bitmap from the shared high-DPI cache onto a scratch DC. Drawing
+/// the cached GpBitmap directly avoids the lossy GpBitmap -> HICON -> GpBitmap conversion for shell-provided icons.
+unsafe fn draw_cached_icon_gp(dc: HDC, bitmap: *mut windows_sys::Win32::Graphics::GdiPlus::GpBitmap, px: i32) {
     use windows_sys::Win32::Graphics::GdiPlus::*;
     unsafe {
+    if bitmap.is_null() { return; }
     let mut g: *mut GpGraphics = ptr::null_mut();
     if GdipCreateFromHDC(dc, &mut g) != 0 || g.is_null() { return; }
-    let mut bmp: *mut GpBitmap = ptr::null_mut();
-    if GdipCreateBitmapFromHICON(hicon, &mut bmp) == 0 && !bmp.is_null() {
-        GdipSetInterpolationMode(g, InterpolationModeHighQualityBicubic);
-        GdipDrawImageRectRectI(g, bmp as *mut GpImage, x, y, px, px, 0, 0, px, px, UnitPixel, ptr::null_mut(), 0, ptr::null_mut());
-        GdipDisposeImage(bmp as *mut GpImage);
-    }
+    GdipSetInterpolationMode(g, InterpolationModeNearestNeighbor); // cache entry is already rendered at exactly px
+    GdipDrawImageRectI(g, bitmap as *mut GpImage, 0, 0, px, px);
     GdipDeleteGraphics(g);
     }
 }
@@ -2804,6 +2804,25 @@ mod tests {
         assert_eq!((p.x, p.y), (-20, -30));
         let p = mouse_point(pack(-20, 456));
         assert_eq!((p.x, p.y), (-20, 456));
+    }
+
+    #[test]
+    fn cached_rgba_shell_icon_is_copied_to_the_scratch_surface_without_losing_color() {
+        crate::ui::gdiplus_start();
+        unsafe {
+            use windows_sys::Win32::Graphics::GdiPlus::{GdipCreateBitmapFromScan0, GdipDisposeImage, GpBitmap, GpImage};
+            let px = 32;
+            let mut bits = vec![0xFF09_94DDu32; (px * px) as usize]; // premultiplied opaque Notepad-- blue, like the Shell cache
+            let mut bitmap: *mut GpBitmap = ptr::null_mut();
+            assert_eq!(GdipCreateBitmapFromScan0(px, px, px * 4, 0x000E_200Bu32 as i32, bits.as_mut_ptr() as *mut u8, &mut bitmap), 0);
+            assert!(!bitmap.is_null());
+            let scratch = Scratch::new(px, px).unwrap();
+            draw_cached_icon_gp(scratch.dc, bitmap, px);
+            let out = scratch.pixels();
+            drop(scratch);
+            assert_eq!(out[(px * px / 2) as usize], 0xFF09_94DD, "direct cached draw keeps the icon's fill and RGBA color");
+            GdipDisposeImage(bitmap as *mut GpImage);
+        }
     }
 
     #[test]
