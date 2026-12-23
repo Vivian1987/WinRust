@@ -449,6 +449,27 @@ fn move_sheet(fences: &mut Vec<Fence>, src_f: usize, src_s: usize, dst_f: usize,
     }
 }
 
+/// Appends every sheet of `src_f` to `dst_f` for a whole-fence merge. The capacity check happens before anything is
+/// taken: if the combined fence would exceed `MAX_SHEETS`, both fences stay byte-for-byte unchanged and false is
+/// returned. On success the source is left without sheets for the caller to destroy; the target activates the last
+/// appended sheet.
+fn merge_all_sheets(fences: &mut [Fence], src_f: usize, dst_f: usize) -> bool {
+    if src_f == dst_f || src_f >= fences.len() || dst_f >= fences.len() { return false; }
+    let (Some(total), false) = (fences[src_f].sheets.len().checked_add(fences[dst_f].sheets.len()), fences[src_f].sheets.is_empty()) else { return false; };
+    if total > MAX_SHEETS { return false; }
+    let moved = {
+        let src = &mut fences[src_f];
+        src.active = 0;
+        src.sel.set(0);
+        std::mem::take(&mut src.sheets)
+    };
+    let dst = &mut fences[dst_f];
+    dst.sheets.extend(moved);
+    dst.active = dst.sheets.len() - 1;
+    dst.sel.set(0);
+    true
+}
+
 /// Takes sheet `src_s` out of `src_f` into a new one-sheet fence at the given rectangle (the last entry of `fences`).
 /// The source stays on the neighbour that took the gap; a single-sheet fence cannot be torn further. None = unchanged.
 fn detach_sheet_at(fences: &mut Vec<Fence>, src_f: usize, src_s: usize, x: i32, y: i32, w: i32, h: i32) -> Option<usize> {
@@ -954,9 +975,14 @@ unsafe fn bg_menu(h: HWND, i: usize, at: POINT) {
     }
 }
 
-/// A move that ended with the pointer over another fence merges this one into it: the sheets are appended (the
-/// cap of 32 sheets applies), the dragged fence is deleted and the target shows its new last sheet. True when merged.
-fn merge_if_over(h: HWND, i: usize) -> bool {
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum MergeAttempt { NoTarget, Merged, Full }
+
+/// A move that ended with the pointer over another fence merges this one into it. The merge is all-or-nothing: if
+/// appending every source sheet would exceed `MAX_SHEETS`, the source is put back at its pre-drag screen origin and
+/// both fences keep their sheets, active tabs and handles. A successful merge deletes the dragged fence; the target
+/// shows its new last sheet. `origin` is the dragged window's screen origin before the move started.
+fn merge_if_over(h: HWND, i: usize, origin: (i32, i32)) -> MergeAttempt {
     let mut pt = POINT { x: 0, y: 0 };
     unsafe { GetCursorPos(&mut pt) };
     let target = FENCES.lock().ok().and_then(|f| {
@@ -968,29 +994,35 @@ fn merge_if_over(h: HWND, i: usize) -> bool {
             (pt.x >= rc.left && pt.x < rc.right && pt.y >= rc.top && pt.y < rc.bottom).then_some(k)
         })
     });
-    let Some(t) = target else { return false };
-    let moved = FENCES.lock().ok().and_then(|mut f| {
-        if t >= f.len() || i >= f.len() { return None; }
-        let sheets = std::mem::take(&mut f[i].sheets);
-        let tgt = f.get_mut(t)?;
-        let room = MAX_SHEETS.saturating_sub(tgt.sheets.len());
-        let take = sheets.len().min(room);
-        tgt.sheets.extend(sheets.into_iter().take(take));
-        tgt.active = tgt.sheets.len() - 1;
-        tgt.sel.set(0);
-        Some(tgt.hwnd.get())
-    });
-    match moved {
-        Some(thw) if thw != 0 => {
+    let Some(t) = target else { return MergeAttempt::NoTarget };
+    let mut target_hwnd = 0isize;
+    let outcome = FENCES.lock().ok().map(|mut f| {
+        if t >= f.len() || i >= f.len() || f[i].hwnd.get() == 0 || f[t].hwnd.get() == 0 { return MergeAttempt::NoTarget; }
+        if !merge_all_sheets(&mut f, i, t) { return MergeAttempt::Full; }
+        target_hwnd = f[t].hwnd.get();
+        MergeAttempt::Merged
+    }).unwrap_or(MergeAttempt::NoTarget);
+    match outcome {
+        MergeAttempt::Merged => {
             delete(h, i);
             // delete() re-indexes the fences behind the removed one: the target's new slot is one lower when it sat after it
-            fit_min_width(thw as *mut _, if i < t { t - 1 } else { t });
+            fit_min_width(target_hwnd as *mut _, if i < t { t - 1 } else { t });
             save();
-            unsafe { InvalidateRect(thw as *mut _, ptr::null(), 0); reload_desktop(thw as *mut _); }
+            unsafe { InvalidateRect(target_hwnd as *mut _, ptr::null(), 0); reload_desktop(target_hwnd as *mut _); }
             trace(&format!("fence{i} merged into fence{t}"));
-            true
+            MergeAttempt::Merged
         }
-        _ => false,
+        MergeAttempt::Full => {
+            // Nothing was moved in memory. Put the dragged window and its stored geometry back where the gesture began.
+            unsafe { SetWindowPos(h, ptr::null_mut(), origin.0, origin.1, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); }
+            if let Ok(mut f) = FENCES.lock() {
+                if let Some(f) = f.get_mut(i) { f.x = origin.0; f.y = origin.1; }
+            }
+            unsafe { InvalidateRect(h, ptr::null(), 0); }
+            trace(&format!("fence{i} merge into fence{t} rejected: sheet limit {MAX_SHEETS} would be exceeded"));
+            MergeAttempt::Full
+        }
+        MergeAttempt::NoTarget => MergeAttempt::NoTarget,
     }
 }
 
@@ -1520,9 +1552,14 @@ unsafe extern "system" fn fence_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
             }
             let track = TRACK.lock().unwrap_or_else(|e| e.into_inner()).take();
             if m == WM_LBUTTONUP {
-                if let Some((_, mode, _, _, _, _, _)) = track {
-                    // a move that ends over another fence merges into it: the sheets go there, this fence goes away
-                    if mode == 0 && merge_if_over(h, i) { return 0; }
+                if let Some((_, mode, _, _, wx, wy, _)) = track {
+                    // a move that ends over another fence merges into it: the sheets go there, this fence goes away.
+                    // An over-capacity merge is refused and already restored to (wx, wy); persist that original place.
+                    match if mode == 0 { merge_if_over(h, i, (wx, wy)) } else { MergeAttempt::NoTarget } {
+                        MergeAttempt::Merged => return 0,
+                        MergeAttempt::Full => { save(); ReleaseCapture(); return 0; }
+                        MergeAttempt::NoTarget => {}
+                    }
                     save();
                     ReleaseCapture();
                 }
@@ -1538,7 +1575,7 @@ unsafe extern "system" fn fence_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
 // ---------- drops: desktop icons land in the active sheet ----------
 
 use windows::Win32::System::Com::{DVASPECT_CONTENT, FORMATETC, IDataObject, TYMED_HGLOBAL};
-use windows::Win32::System::Ole::{CF_HDROP, DROPEFFECT, DROPEFFECT_MOVE, DROPEFFECT_NONE, IDropTarget, IDropTarget_Impl, RegisterDragDrop, ReleaseStgMedium, RevokeDragDrop};
+use windows::Win32::System::Ole::{CF_HDROP, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_NONE, IDropTarget, IDropTarget_Impl, RegisterDragDrop, ReleaseStgMedium, RevokeDragDrop};
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
 
@@ -1562,6 +1599,23 @@ fn dropped_paths(o: &IDataObject) -> windows::core::Result<Vec<PathBuf>> {
     }
 }
 
+/// Names a drop would actually add to a sheet, preserving order and dropping duplicates against the sheet and within
+/// the incoming batch.
+fn new_names(existing: &[String], incoming: &[String]) -> Vec<String> {
+    let mut fresh: Vec<String> = vec![];
+    for name in incoming {
+        if !existing.contains(name) && !fresh.contains(name) { fresh.push(name.clone()); }
+    }
+    fresh
+}
+
+/// The effect a fence reports for a desktop-item drag. Putting an icon in a fence only records its name in the sheet;
+/// the file stays where it is. Report COPY (only if the drag source permits it) so the OLE source never believes its
+/// files were moved and never removes them. Anything the fence will not accept is NONE; MOVE is never advertised.
+fn fence_drop_effect(allowed: u32, accepted: bool) -> DROPEFFECT {
+    if accepted { DROPEFFECT(allowed & DROPEFFECT_COPY.0) } else { DROPEFFECT_NONE }
+}
+
 impl FenceDrop {
     /// The names of the dropped paths that live on the desktop: the user's own desktop folder and the public
     /// desktop (the listing merges both), so a public icon like Steam's drops in as well as a private one.
@@ -1572,31 +1626,52 @@ impl FenceDrop {
             .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
             .collect()
     }
+
+    /// Names cached by DragEnter/DragOver that the active sheet of this fence would newly accept. A folder-mirror
+    /// sheet, a missing fence or duplicates return an empty list.
+    fn pending_names(&self) -> Vec<String> {
+        let incoming = self.sheet_items.borrow();
+        let existing = FENCES.lock().ok().and_then(|f| {
+            let s = f.get(self.fence)?.sheets.get(f.get(self.fence)?.active)?;
+            s.dir().is_none().then(|| s.items.clone())
+        });
+        existing.map_or_else(Vec::new, |items| new_names(&items, &incoming))
+    }
 }
 
 impl IDropTarget_Impl for FenceDrop_Impl {
     fn DragEnter(&self, o: windows::core::Ref<'_, IDataObject>, _k: MODIFIERKEYS_FLAGS, _pt: &windows::Win32::Foundation::POINTL, e: *mut DROPEFFECT) -> windows::core::Result<()> {
-        *self.sheet_items.borrow_mut() = self.desktop_names(o.ok()?);
-        unsafe { *e = if self.sheet_items.borrow().is_empty() { DROPEFFECT_NONE } else { DROPEFFECT_MOVE } };
+        let allowed = unsafe { (*e).0 };
+        unsafe { *e = DROPEFFECT_NONE };
+        let names = self.desktop_names(o.ok()?);
+        *self.sheet_items.borrow_mut() = names;
+        let accepted = !self.pending_names().is_empty();
+        unsafe { *e = fence_drop_effect(allowed, accepted) };
         Ok(())
     }
     fn DragOver(&self, _k: MODIFIERKEYS_FLAGS, _pt: &windows::Win32::Foundation::POINTL, e: *mut DROPEFFECT) -> windows::core::Result<()> {
-        unsafe { *e = if self.sheet_items.borrow().is_empty() { DROPEFFECT_NONE } else { DROPEFFECT_MOVE } };
+        let allowed = unsafe { (*e).0 };
+        let accepted = !self.pending_names().is_empty();
+        unsafe { *e = fence_drop_effect(allowed, accepted) };
         Ok(())
     }
     fn DragLeave(&self) -> windows::core::Result<()> { *self.sheet_items.borrow_mut() = vec![]; Ok(()) }
     fn Drop(&self, o: windows::core::Ref<'_, IDataObject>, _k: MODIFIERKEYS_FLAGS, _pt: &windows::Win32::Foundation::POINTL, e: *mut DROPEFFECT) -> windows::core::Result<()> {
+        let allowed = unsafe { (*e).0 };
         unsafe { *e = DROPEFFECT_NONE };
         let names = self.desktop_names(o.ok()?);
-        if names.is_empty() { return Ok(()); }
+        // Only accept a drop the source offered as COPY. The sheet is an organizational reference: no file is moved,
+        // copied or deleted, and an allowed MOVE-only drag is refused rather than accepted under a false effect.
+        if names.is_empty() || allowed & DROPEFFECT_COPY.0 == 0 { self.sheet_items.borrow_mut().clear(); return Ok(()); }
         let mut took = false;
         let hwnd = FENCES.lock().ok().and_then(|f| f.get(self.fence).map(|f| f.hwnd.get()));
         if let Ok(mut f) = FENCES.lock() {
             if let Some(s) = f.get_mut(self.fence).and_then(|f| f.sheets.get_mut(f.active)).filter(|s| s.dir().is_none()) {
                 for n in names { if !s.items.contains(&n) { s.items.push(n); took = true; } }
-                if took { unsafe { *e = DROPEFFECT_MOVE }; }
+                if took { unsafe { *e = fence_drop_effect(allowed, true) }; }
             }
         }
+        self.sheet_items.borrow_mut().clear();
         if took {
             save();
             // the fence shows the new items at once and the desktop hides them (the drop itself repaints nothing)
@@ -1885,5 +1960,50 @@ mod tests {
     fn a_bar_colour_is_dark_or_light_by_its_luminance() {
         assert!(luminance(0x101010) < 0.5);
         assert!(luminance(0xF0F0F0) > 0.5);
+    }
+
+    #[test]
+    fn a_whole_fence_merge_is_atomic_when_the_combined_tab_count_exceeds_the_limit() {
+        let mut src = fence_titles(&["A", "B"]);
+        src.active = 1;
+        src.sel.set(1);
+        let mut dst = fence_titles(&[]);
+        dst.sheets = (0..MAX_SHEETS - 1).map(|k| Sheet::new(&format!("T{k}"))).collect(); // 31 sheets: one slot left
+        dst.active = MAX_SHEETS - 2;
+        let before_dst = titles(&dst);
+        let mut fences = vec![src, dst];
+        // 31 + 2 = 33 > 32: neither side loses or reorders anything.
+        assert!(!merge_all_sheets(&mut fences, 0, 1));
+        assert_eq!(titles(&fences[0]), ["A", "B"]);
+        assert_eq!((fences[0].active, fences[0].sel.get()), (1, 1));
+        assert_eq!(titles(&fences[1]), before_dst);
+        assert_eq!(fences[1].active, MAX_SHEETS - 2);
+        assert!(!merge_all_sheets(&mut fences, 1, 1)); // a fence never merges into itself
+        assert_eq!(titles(&fences[1]), before_dst);
+        // With exactly enough room the whole source is appended, in order, and the target activates its last sheet.
+        fences[1].sheets.pop(); // 30 + 2 = 32
+        assert!(merge_all_sheets(&mut fences, 0, 1));
+        assert!(fences[0].sheets.is_empty());
+        assert_eq!(fences[0].active, 0);
+        let merged = titles(&fences[1]);
+        assert_eq!(merged.len(), MAX_SHEETS);
+        assert_eq!(&merged[merged.len() - 2..], ["A", "B"]);
+        assert_eq!(fences[1].active, MAX_SHEETS - 1);
+    }
+
+    #[test]
+    fn fence_item_drops_report_only_a_non_destructive_allowed_copy() {
+        use windows::Win32::System::Ole::{DROPEFFECT_LINK, DROPEFFECT_MOVE};
+        let all = DROPEFFECT(DROPEFFECT_COPY.0 | DROPEFFECT_MOVE.0 | DROPEFFECT_LINK.0);
+        assert_eq!(fence_drop_effect(all.0, true), DROPEFFECT_COPY);
+        assert_eq!(fence_drop_effect(DROPEFFECT_COPY.0, true), DROPEFFECT_COPY);
+        assert_eq!(fence_drop_effect(DROPEFFECT_MOVE.0, true), DROPEFFECT_NONE); // MOVE-only source: refuse, never claim MOVE
+        assert_eq!(fence_drop_effect(DROPEFFECT_LINK.0, true), DROPEFFECT_NONE);
+        assert_eq!(fence_drop_effect(all.0, false), DROPEFFECT_NONE); // duplicate, folder-mirror sheet or ineligible target
+        let existing = vec!["A".to_string(), "B".to_string()];
+        let incoming = vec!["B".to_string(), "C".to_string(), "C".to_string(), "D".to_string()];
+        assert_eq!(new_names(&existing, &incoming), ["C", "D"]);
+        let only_duplicates = vec!["B".to_string(), "A".to_string()];
+        assert!(new_names(&existing, &only_duplicates).is_empty());
     }
 }
