@@ -954,9 +954,17 @@ impl Drop for Scratch {
 fn mouse_point(lp: LPARAM) -> POINT { POINT { x: lp as i16 as i32, y: (lp >> 16) as i16 as i32 } }
 
 /// Keeps a fence just above its desktop owner but below every ordinary application window. An owned popup can be
-/// raised by activation/focus on its own; placing it at the bottom of the z-order keeps wallpaper widgets wallpaper-level.
+/// raised by activation/focus on its own. `HWND_BOTTOM` joins the owner's z-order group, so it must NOT be combined
+/// with `SWP_NOOWNERZORDER`: that placed the popup below the desktop and made it disappear. Windows needs a second
+/// pass when the popup was previously below its owner; verify the adjacency and retry until the desktop is next below.
 fn lower_fence(h: HWND) {
-    unsafe { let _ = SetWindowPos(h, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER); }
+    unsafe {
+        let owner = GetWindow(h, GW_OWNER);
+        for _ in 0..2 {
+            let _ = SetWindowPos(h, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            if !owner.is_null() && GetWindow(h, GW_HWNDNEXT) == owner { break; }
+        }
+    }
 }
 
 /// Paints the fence: body and tabs at the bar's opacity, text and icons opaque with a shadow, through the compositor.
