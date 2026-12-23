@@ -173,17 +173,17 @@ impl<'a> G<'a> {
 
     pub fn fill(&self, r: R, c: Rgb) {
         unsafe {
-            let b = CreateSolidBrush(c.c());
-            FillRect(self.dc, &r.rc(), b);
-            DeleteObject(b as HGDIOBJ);
+            let prev = SetDCBrushColor(self.dc, c.c());
+            FillRect(self.dc, &r.rc(), GetStockObject(DC_BRUSH as i32) as HBRUSH);
+            SetDCBrushColor(self.dc, prev);
         }
     }
 
     pub fn frame(&self, r: R, c: Rgb) {
         unsafe {
-            let b = CreateSolidBrush(c.c());
-            FrameRect(self.dc, &r.rc(), b);
-            DeleteObject(b as HGDIOBJ);
+            let prev = SetDCBrushColor(self.dc, c.c());
+            FrameRect(self.dc, &r.rc(), GetStockObject(DC_BRUSH as i32) as HBRUSH);
+            SetDCBrushColor(self.dc, prev);
         }
     }
 

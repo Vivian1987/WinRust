@@ -354,8 +354,8 @@ impl Data {
         let titles = if self.every(2) { Some(sys::window_titles()) } else { None };
 
         // ---- подозрительность ----
-        let windir = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into());
-        let windir_lc = windir.to_lowercase();
+        static WINDIR: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        let windir = WINDIR.get_or_init(|| std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into()));
         let mut reasons: HashMap<u32, Vec<suspect::Reason>> = HashMap::new();
         for p in self.sys.processes().values() {
             let pid = p.pid().as_u32();
@@ -370,7 +370,7 @@ impl Data {
             }
             let exists = entry.0 < 2;
             let sig = match exe.as_deref() {
-                Some(e) if !e.to_lowercase().starts_with(&windir_lc) => self.sig.get(e),
+                Some(e) if !(e.len() >= windir.len() && e.as_bytes()[..windir.len()].eq_ignore_ascii_case(windir.as_bytes())) => self.sig.get(e),
                 _ => suspect::Sig::Unknown,
             };
             let name = p.name().to_string_lossy().into_owned();

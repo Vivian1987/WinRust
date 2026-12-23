@@ -138,9 +138,15 @@ fn lang_short_of(lang: u32) -> String {
     if s == "ENU" { "ENG".into() } else { s }
 }
 
-/// Keyboard layout name and its short tag ("ROP", "ITA", …).
+static LAYOUT_NAMES: Mutex<Vec<(usize, String, String)>> = Mutex::new(Vec::new());
+
+/// Keyboard layout name and its short tag ("ROP", "ITA", …), cached per HKL so polling never hits the registry.
 pub(crate) unsafe fn layout_names(k: HKL) -> (String, String) {
-    let bits = k as usize as u32;
+    let key = k as usize;
+    if let Some((_, name, short)) = LAYOUT_NAMES.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(h, _, _)| *h == key) {
+        return (name.clone(), short.clone());
+    }
+    let bits = key as u32;
     let lang = bits & 0xffff;
     let lang_short = lang_short_of(lang);
     let get_lang_name = || {
@@ -148,14 +154,22 @@ pub(crate) unsafe fn layout_names(k: HKL) -> (String, String) {
         let n = GetLocaleInfoW(lang, 2, b.as_mut_ptr(), 96).max(1) as usize - 1; // LOCALE_SLOCALIZEDDISPLAYNAME
         String::from_utf16_lossy(&b[..n])
     };
-    match klid_of(bits) {
+    let pair = match klid_of(bits) {
         Some(id) => {
             let name = layout_label(&id).unwrap_or_else(get_lang_name);
             let short = layout_short(&id, &lang_short);
             (name, short)
         }
         None => (get_lang_name(), lang_short),
+    };
+    let mut cache = LAYOUT_NAMES.lock().unwrap_or_else(|e| e.into_inner());
+    if !cache.iter().any(|(h, _, _)| *h == key) {
+        if cache.len() >= 64 {
+            cache.clear();
+        }
+        cache.push((key, pair.0.clone(), pair.1.clone()));
     }
+    pair
 }
 
 const MENU_PICK_TIMER: usize = 11;
@@ -400,14 +414,14 @@ static LANG_BUSY: AtomicBool = AtomicBool::new(false);
 
 pub(crate) unsafe fn init(bar: HWND) {
     let (tx, rx) = mpsc::channel();
-    LANG_WORK.lock().unwrap().replace(tx);
+    LANG_WORK.lock().unwrap_or_else(|e| e.into_inner()).replace(tx);
     let bar = bar as isize;
     thread::spawn(move || {
         while let Ok(target) = rx.recv() {
             let target = target as HWND;
             let layout = GetKeyboardLayout(GetWindowThreadProcessId(target, null_mut()));
             let label = lang_name(target, layout);
-            LANG_RESULT.lock().unwrap().replace((target as isize, layout as isize, label));
+            LANG_RESULT.lock().unwrap_or_else(|e| e.into_inner()).replace((target as isize, layout as isize, label));
             if PostMessageW(bar as HWND, LANG_READY, 0, 0) == 0 {
                 LANG_BUSY.store(false, Relaxed);
             }
@@ -416,21 +430,27 @@ pub(crate) unsafe fn init(bar: HWND) {
 }
 
 pub(crate) unsafe fn stop() {
-    LANG_WORK.lock().unwrap().take();
+    LANG_WORK.lock().unwrap_or_else(|e| e.into_inner()).take();
 }
 
 pub(crate) unsafe fn refresh_lang() {
+    let target = lang_target();
+    let layout = GetKeyboardLayout(GetWindowThreadProcessId(target, null_mut()));
+    // Non-IME layouts cannot change their indicator without target or HKL changing; skip idle worker wakeups.
+    if layout as usize & 0x3ff != LANG_CHINESE as usize && LANG_SOURCE.get() == Some((target as isize, layout as isize)) {
+        return;
+    }
     if LANG_BUSY.swap(true, Relaxed) {
         return;
     }
-    if LANG_WORK.lock().unwrap().as_ref().is_none_or(|tx| tx.send(lang_target() as isize).is_err()) {
+    if LANG_WORK.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_none_or(|tx| tx.send(target as isize).is_err()) {
         LANG_BUSY.store(false, Relaxed);
     }
 }
 
 pub(crate) unsafe fn lang_ready(bar: HWND) {
     LANG_BUSY.store(false, Relaxed);
-    let Some(result) = LANG_RESULT.lock().unwrap().take() else {
+    let Some(result) = LANG_RESULT.lock().unwrap_or_else(|e| e.into_inner()).take() else {
         refresh_lang();
         return;
     };

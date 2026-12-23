@@ -58,7 +58,7 @@ static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(Default::default);
 /// Saves what was learned and frees the memory (the search card closed). In a thread: the file is large.
 pub fn release() {
     std::thread::spawn(|| {
-        let mut c = CACHE.lock().unwrap();
+        let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
         c.save();
         *c = Cache::default();
     });
@@ -88,14 +88,14 @@ pub fn search(query: &Query, alive: impl Fn() -> bool + Sync, found: impl Fn(&[S
         return Some(vec![]); // typed past: do not load the cache for nothing
     }
     {
-        let mut c = CACHE.lock().unwrap();
+        let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
         if !c.loaded {
             *c = Cache::load();
         }
     }
     let hits = grep(&files, &query.phrase, &CACHE, &alive, found);
     if alive() {
-        CACHE.lock().unwrap().save(); // a search that was typed past leaves it to the next one, or to `release`
+        CACHE.lock().unwrap_or_else(|e| e.into_inner()).save(); // a search that was typed past leaves it to the next one, or to `release`
     }
     Some(hits)
 }
@@ -109,16 +109,20 @@ struct File<'a> {
 fn newest_first<'a>(paths: &[&'a str], alive: &(impl Fn() -> bool + Sync)) -> Vec<File<'a>> {
     let (next, out) = (AtomicUsize::new(0), Mutex::new(Vec::with_capacity(paths.len())));
     each_thread(|| {
+        let mut local = Vec::new();
         while alive() {
             let Some(&path) = paths.get(next.fetch_add(1, Relaxed)) else { break };
             let Ok(m) = fs::metadata(path) else { continue };
             let office = [".pdf", ".docx", ".xlsx", ".pptx"].iter().any(|e| path.len() > e.len() && path.as_bytes()[path.len() - e.len()..].eq_ignore_ascii_case(e.as_bytes()));
             if m.is_file() && m.len() <= MAX_SIZE * if office { 4 } else { 1 } && m.file_attributes() & IN_CLOUD == 0 {
-                out.lock().unwrap().push(File { path, stamp: (m.last_write_time(), m.len()) });
+                local.push(File { path, stamp: (m.last_write_time(), m.len()) });
             }
         }
+        if !local.is_empty() {
+            out.lock().unwrap_or_else(|e| e.into_inner()).extend(local);
+        }
     });
-    let mut out = out.into_inner().unwrap();
+    let mut out = out.into_inner().unwrap_or_else(|e| e.into_inner());
     out.sort_unstable_by(|a, b| b.stamp.0.cmp(&a.stamp.0).then(a.path.cmp(b.path)));
     out
 }
@@ -135,27 +139,28 @@ fn each_thread(f: impl Fn() + Sync) {
 
 /// A file the cache rules out is not even opened.
 fn grep(files: &[File], phrase: &str, cache: &Mutex<Cache>, alive: impl Fn() -> bool + Sync, found: impl Fn(&[String]) + Sync) -> Vec<String> {
-    let (next, hits) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
+    let (next, hit_count, hits) = (AtomicUsize::new(0), AtomicUsize::new(0), Mutex::new(Vec::new()));
     each_thread(|| {
-        while alive() && hits.lock().unwrap().len() < LIMIT {
+        while alive() && hit_count.load(Relaxed) < LIMIT {
             let Some(f) = files.get(next.fetch_add(1, Relaxed)) else { break };
-            let known = cache.lock().unwrap().may_hold(f.path, f.stamp, phrase);
+            let known = cache.lock().unwrap_or_else(|e| e.into_inner()).may_hold(f.path, f.stamp, phrase);
             if known == Some(false) {
                 continue;
             }
             let Some(text) = extract::text(f.path) else { continue };
             if known.is_none() {
                 let bloom = bloom(&text);
-                cache.lock().unwrap().put(f.path, f.stamp, bloom);
+                cache.lock().unwrap_or_else(|e| e.into_inner()).put(f.path, f.stamp, bloom);
             }
             if text.contains(phrase) {
-                let mut h = hits.lock().unwrap();
+                let mut h = hits.lock().unwrap_or_else(|e| e.into_inner());
                 h.push(f.path.to_string());
+                hit_count.store(h.len(), Relaxed);
                 found(&h);
             }
         }
     });
-    let mut out = hits.into_inner().unwrap();
+    let mut out = hits.into_inner().unwrap_or_else(|e| e.into_inner());
     out.truncate(LIMIT);
     out
 }
