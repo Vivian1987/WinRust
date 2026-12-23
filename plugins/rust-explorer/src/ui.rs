@@ -2769,7 +2769,7 @@ fn drive_inventory() -> Vec<Drive> {
     unsafe {
         let mask = GetLogicalDrives();
         for i in 0..26u32 {
-            if mask & (1 << i) == 0 { continue; }
+            if mask & (1 << i) == 0 { bitlocker::forget((b'A' + i as u8) as char); continue; } // a drive that went away is not remembered as unlocked
             let letter = (b'A' + i as u8) as char;
             let root = format!("{letter}:\\");
             let path = w(&root);
@@ -2784,12 +2784,17 @@ fn drive_inventory() -> Vec<Drive> {
             // Do not query a network share's metadata: an unavailable share can stall the UI.
             let mut label = [0u16; 64];
             let mut cap = None;
-            if icon != SIID_DRIVENET && GetVolumeInformationW(path.as_ptr(), label.as_mut_ptr(), label.len() as u32,
-                ptr::null_mut(), ptr::null_mut(), ptr::null_mut(), ptr::null_mut(), 0) != 0
-            {
-                let (mut free, mut total) = (0u64, 0u64);
-                if GetDiskFreeSpaceExW(path.as_ptr(), &mut free, &mut total, ptr::null_mut()) != 0 && total > 0 {
-                    cap = Some((free, total));
+            let mut locked = false;
+            if icon != SIID_DRIVENET {
+                if GetVolumeInformationW(path.as_ptr(), label.as_mut_ptr(), label.len() as u32,
+                    ptr::null_mut(), ptr::null_mut(), ptr::null_mut(), ptr::null_mut(), 0) != 0
+                {
+                    let (mut free, mut total) = (0u64, 0u64);
+                    if GetDiskFreeSpaceExW(path.as_ptr(), &mut free, &mut total, ptr::null_mut()) != 0 && total > 0 {
+                        cap = Some((free, total));
+                    }
+                } else {
+                    locked = bitlocker::is_locked_code(windows_sys::Win32::Foundation::GetLastError()); // BitLocker keeps it locked
                 }
             }
             let mut label = wstr(label.as_ptr());
@@ -2801,11 +2806,15 @@ fn drive_inventory() -> Vec<Drive> {
                     label = share_title(&wstr(remote.as_ptr())).unwrap_or_default();
                 }
             }
+            if locked { bitlocker::forget(letter); }
+            let unlocked = !locked && bitlocker::was_unlocked(letter);
+            let kind = if locked { bitlocker::locked_kind() } else if unlocked { bitlocker::unlocked_kind() } else { kind };
             let name = if label.is_empty() { kind } else { &label };
             // The drive's own icon, as Explorer shows it (Windows logo on the system drive, Google Drive, a stick's autorun icon).
             // A network drive keeps the stock icon: asking the shell about a dead share can stall the UI.
             let sys = if icon == SIID_DRIVENET { -1 } else { own_icon(&path) };
             let sys = if sys >= 0 { sys } else { stock_icon(icon) };
+            let sys = if locked { Some(stock_icon(SIID_LOCK)).filter(|&s| s >= 0).unwrap_or(sys) } else { sys }; // a padlock for a locked volume
             drives.push(Drive { root, title: format!("{name} ({letter}:)"), kind, cap, icon, sys });
         }
     }

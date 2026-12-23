@@ -56,6 +56,8 @@ mod undo; // Ctrl+Z / Ctrl+Y: undo and redo file operations made through this wi
 mod menus;
 mod openwith; // "Open with…": Windows' picker, else our own list of the file type's programs (#667)
 mod appchooser; // the "Choose an app" window of "Open with…": every app that can open the file, a search field, "Browse…" last
+mod qr; // QR codes for short texts (the recovery key address in the BitLocker box)
+mod bitlocker; // locked BitLocker volumes: asks for the password or recovery key, unlocks, opens
 mod drop_effect;
 mod startup;
 mod navigate;
@@ -496,6 +498,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             WM_RETRY => { retry_rename(h); 0 }
             WM_RENAMED => { show_renamed(wm::RENAMED.take(wp)); 0 }
             WM_SELECT => { select_row(&wm::SELECT.take(wp)); 0 }
+            bitlocker::WM_BITLOCKER => { bitlocker::done(h, *Box::from_raw(wp as *mut (PathBuf, Result<(), String>))); 0 }
             WM_NET => {
                 let (request, p, result) = wm::NET.take(wp);
                 if !wm::NETWORK_NAV.is_live(request) { return 0; }
