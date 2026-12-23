@@ -218,14 +218,18 @@ fn records(b: &[u8], mut f: impl FnMut(u64, u64, u32, String)) {
     while off + 60 <= b.len() {
         let r = &b[off..];
         let len = u32::from_le_bytes(r[0..4].try_into().unwrap()) as usize;
-        if len == 0 || u16::from_le_bytes(r[4..6].try_into().unwrap()) != 2 {
-            break; // only V2 (NTFS)
+        if len < 60 || len > r.len() || u16::from_le_bytes(r[4..6].try_into().unwrap()) != 2 {
+            break; // only valid V2 (NTFS) records within buffer bounds
         }
         let frn = u64::from_le_bytes(r[8..16].try_into().unwrap());
         let parent = u64::from_le_bytes(r[16..24].try_into().unwrap());
         let reason = u32::from_le_bytes(r[40..44].try_into().unwrap());
         let nlen = u16::from_le_bytes(r[56..58].try_into().unwrap()) as usize;
         let noff = u16::from_le_bytes(r[58..60].try_into().unwrap()) as usize;
+        if noff.saturating_add(nlen) > len {
+            off += len;
+            continue;
+        }
         let name: Vec<u16> = r[noff..noff + nlen].as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
         f(frn, parent, reason, String::from_utf16_lossy(&name));
         off += len;
@@ -664,7 +668,10 @@ fn bench(drive: char, args: &[String]) -> Result<(), String> {
     if terms.is_empty() {
         return Err(winrust_common::t!("usage: rs --bench <term>", "usage: rs --bench <term>", tw: "用法：rs --bench <關鍵字>", uk: "використання: rs --bench <term>").into());
     }
-    let idx = scan(open_volume(drive)?)?;
+    let h = open_volume(drive)?;
+    let idx = scan(h);
+    unsafe { CloseHandle(h) };
+    let idx = idx?;
     for _ in 0..5 {
         let t = Instant::now();
         let (_, total) = query(&idx, drive, &terms, &[]);
@@ -843,7 +850,13 @@ fn main() {
     // No service anywhere: scan the volume(s) ourselves (needs an admin shell).
     for d in explicit.map_or_else(fixed_ntfs_drives, |d| vec![d]).into_iter().filter(|&d| !rules.iter().any(|r| r.hides_drive(d))) {
         let t = Instant::now();
-        let idx = open_volume(d).and_then(scan).unwrap_or_else(|e| {
+        let idx = open_volume(d)
+            .and_then(|h| {
+                let r = scan(h);
+                unsafe { CloseHandle(h) };
+                r
+            })
+            .unwrap_or_else(|e| {
             eprintln!("{e}");
             std::process::exit(1);
         });

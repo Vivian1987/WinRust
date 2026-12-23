@@ -14,7 +14,30 @@ use std::{collections::{HashMap, HashSet}, env, fs, io::Write, path::{Path, Path
 /// Bytes under `p`, not following symlinks/junctions.
 fn dir_size(p: &Path) -> u64 {
     let Ok(rd) = fs::read_dir(p) else { return 0 };
-    rd.flatten().map(|e| match e.file_type() { Ok(t) if t.is_dir() => dir_size(&e.path()), Ok(t) if t.is_symlink() => 0, _ => e.metadata().map_or(0, |m| m.len()) }).sum()
+    rd.flatten()
+        .map(|e| match e.file_type() {
+            Ok(t) if t.is_symlink() => 0,
+            Ok(t) if t.is_dir() => dir_size(&e.path()),
+            Ok(_) => fs::symlink_metadata(e.path()).map_or(0, |m| m.len()),
+            Err(_) => 0,
+        })
+        .sum()
+}
+
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 fn wipe(p: &Path) {
@@ -75,7 +98,7 @@ fn main() {
     let rows = |v: &[(u32, u64)]| -> Vec<(String, u64)> { v.iter().take(top).map(|&(id, s)| (path_of(&recs, id, drive).0, s)).collect() };
     let (d, f) = (rows(&dirs), rows(&files));
     if json {
-        let j = |v: &[(String, u64)]| v.iter().map(|(p, s)| format!("{{\"path\":\"{}\",\"bytes\":{s}}}", p.replace('\\', "\\\\").replace('"', "\\\""))).collect::<Vec<_>>().join(",");
+        let j = |v: &[(String, u64)]| v.iter().map(|(p, s)| format!("{{\"path\":\"{}\",\"bytes\":{s}}}", json_escape(p))).collect::<Vec<_>>().join(",");
         println!("{{\"drive\":\"{drive}\",\"folders\":[{}],\"files\":[{}]}}", j(&d), j(&f));
     } else {
         println!("{}", tf!("{drive}: записей {0}, всего {1} ({2}), {3:.2} с", "{drive}: {0} records, {1} total ({2}), {3:.2}s", ja: "{drive}: {0} レコード、合計 {1} ({2})、{3:.2} 秒", pt: "{drive}: {0} registros, {1} no total ({2}), {3:.2}s", zh: "{drive}: {0} 条记录，共 {1}（{2}），{3:.2} 秒", es: "{drive}: {0} registros, {1} en total ({2}), {3:.2}s", de: "{drive}: {0} Einträge, {1} gesamt ({2}), {3:.2} s", fr: "{drive} : {0} enregistrements, {1} au total ({2}), {3 :.2}s", tr: "{drive}: {0} kayıt, toplam {1} ({2}), {3:.2} sn", tw: "{drive}: {0} 筆記錄，總計 {1}（{2}），{3:.2} 秒", uk: "{drive}: записів {0}, усього {1} ({2}), {3:.2} с", recs.len(), human(tot.get(&ROOT).copied().unwrap_or(0)), if logical { t!("логический", "logical", ja: "論理", pt: "lógico", zh: "逻辑大小", es: "lógico", de: "logisch", fr: "logique", tr: "mantıksal", tw: "邏輯大小", uk: "логічний") } else { t!("на диске", "on disk", ja: "ディスク上", pt: "no disco", zh: "占用空间", es: "en disco", de: "auf dem Datenträger", fr: "sur le disque", tr: "diskte", tw: "磁碟佔用", uk: "на диску") }, t.elapsed().as_secs_f32()));

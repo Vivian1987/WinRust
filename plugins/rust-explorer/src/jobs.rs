@@ -100,7 +100,7 @@ fn shown_files(done: u64, total: u64) -> u64 {
 
 /// The status line text while a job runs.
 pub fn status_text() -> Option<String> {
-    let p = JOB.lock().unwrap().clone()?;
+    let p = JOB.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
     let (b, tb, f, tf) = (p.bytes.load(Relaxed), p.total_bytes.load(Relaxed), p.files.load(Relaxed), p.total_files.load(Relaxed));
     let secs = p.active_secs().max(0.1);
     let mut s = p.what.clone();
@@ -172,25 +172,25 @@ fn snapshot_of(p: &Progress, live: bool) -> Snapshot {
 
 /// A snapshot of the running job for the progress dialog; None while nothing runs.
 pub fn progress() -> Option<Snapshot> {
-    let j = JOB.lock().unwrap();
+    let j = JOB.lock().unwrap_or_else(|e| e.into_inner());
     j.as_ref().map(|p| snapshot_of(p, true))
 }
 
 /// The final snapshot of the job that just ended (taken before JOB was cleared), so a very short job still shows
 /// its real counts and completion instead of the last polled state.
 pub fn finished() -> Option<Snapshot> {
-    FINISHED.lock().unwrap().clone()
+    FINISHED.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 /// Asks the running job to stop (copy/move, delete, pack, unpack). Half-made files or archives are cleaned up.
 pub fn cancel() {
-    if let Some(p) = JOB.lock().unwrap().as_ref() {
+    if let Some(p) = JOB.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         p.cancel.store(true, Relaxed);
     }
 }
 
 pub(super) fn answer(id: u64, choice: Choice) {
-    if let Some(p) = JOB.lock().unwrap().as_ref() {
+    if let Some(p) = JOB.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         p.conflicts.answer(id, choice);
     }
 }
@@ -206,12 +206,12 @@ pub fn last_failed() -> bool {
 
 /// Whether the running job is paused.
 pub fn paused() -> bool {
-    JOB.lock().unwrap().as_ref().is_some_and(|p| p.is_paused())
+    JOB.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|p| p.is_paused())
 }
 
 /// Pauses or resumes the running job.
 pub fn set_paused(on: bool) {
-    let j = JOB.lock().unwrap();
+    let j = JOB.lock().unwrap_or_else(|e| e.into_inner());
     let Some(p) = j.as_ref() else { return };
     let was = p.pause.swap(on, Relaxed);
     let elapsed = p.started.elapsed().as_millis() as u64;
@@ -253,10 +253,10 @@ fn begin(h: isize, what: String) -> Option<Arc<Progress>> {
     let p = Progress::new(what);
     LAST_CANCELLED.store(false, Relaxed);
     LAST_FAILED.store(false, Relaxed);
-    *FINISHED.lock().unwrap() = None; // a new job: the previous final snapshot is no longer relevant
-    *JOB.lock().unwrap() = Some(p.clone());
+    *FINISHED.lock().unwrap_or_else(|e| e.into_inner()) = None; // a new job: the previous final snapshot is no longer relevant
+    *JOB.lock().unwrap_or_else(|e| e.into_inner()) = Some(p.clone());
     if !unsafe { super::progress::show(&p.what) } {
-        *JOB.lock().unwrap() = None;
+        *JOB.lock().unwrap_or_else(|e| e.into_inner()) = None;
         RUNNING.store(false, Relaxed);
         return None; // never start a job that could wait for a missing dialog
     }
@@ -266,8 +266,8 @@ fn begin(h: isize, what: String) -> Option<Arc<Progress>> {
 fn complete(p: &Progress, failed: bool) {
     LAST_CANCELLED.store(p.cancelled(), Relaxed);
     LAST_FAILED.store(failed, Relaxed);
-    *FINISHED.lock().unwrap() = Some(snapshot_of(p, false));
-    *JOB.lock().unwrap() = None;
+    *FINISHED.lock().unwrap_or_else(|e| e.into_inner()) = Some(snapshot_of(p, false));
+    *JOB.lock().unwrap_or_else(|e| e.into_inner()) = None;
     RUNNING.store(false, Relaxed);
     unsafe { super::progress::job_ended(); }
 }
@@ -772,7 +772,7 @@ fn copy_now(from: &[PathBuf], to: &Path, then_delete: bool, p: &Progress) -> Res
                             _ = p.files.fetch_add(1, Relaxed);
                         }
                         Ok(false) => {
-                            skipped.lock().unwrap().insert(e.0.clone());
+                            skipped.lock().unwrap_or_else(|e| e.into_inner()).insert(e.0.clone());
                             p.total_bytes.fetch_sub(e.2.unwrap(), Relaxed);
                             p.total_files.fetch_sub(1, Relaxed);
                         }
@@ -781,7 +781,7 @@ fn copy_now(from: &[PathBuf], to: &Path, then_delete: bool, p: &Progress) -> Res
                         }
                         Err(err) => {
                             if fs::symlink_metadata(&dst).is_ok() { mutated.store(true, Relaxed); } // a partial file may remain
-                            errors.lock().unwrap().push(format!("{}: {err}", e.0.display()));
+                            errors.lock().unwrap_or_else(|e| e.into_inner()).push(format!("{}: {err}", e.0.display()));
                         }
                     }
                 }
@@ -868,11 +868,11 @@ pub fn delete(h: isize, from: Vec<PathBuf>) -> bool {
                                 p.files.fetch_add(1, Relaxed);
                             }
                             Ok(false) => {
-                                keep.lock().unwrap().extend(path.ancestors().skip(1).map(Path::to_owned));
+                                keep.lock().unwrap_or_else(|e| e.into_inner()).extend(path.ancestors().skip(1).map(Path::to_owned));
                                 p.total_bytes.fetch_sub(len, Relaxed);
                                 p.total_files.fetch_sub(1, Relaxed);
                             }
-                            Err(e) => errors.lock().unwrap().push(format!("{}: {e}", path.display())),
+                            Err(e) => errors.lock().unwrap_or_else(|e| e.into_inner()).push(format!("{}: {e}", path.display())),
                         }
                     }
                 });
@@ -883,7 +883,7 @@ pub fn delete(h: isize, from: Vec<PathBuf>) -> bool {
         }
         // deepest first so children are gone before their parent
         let mut folders = folders;
-        let mut keep = keep.into_inner().unwrap();
+        let mut keep = keep.into_inner().unwrap_or_else(|e| e.into_inner());
         folders.sort_by_key(|p| std::cmp::Reverse(p.components().count()));
         for dir in &folders {
             if !p.wait() { return Ok(JobProduct::Invalidate); }
@@ -892,12 +892,12 @@ pub fn delete(h: isize, from: Vec<PathBuf>) -> bool {
             match p.run_item(dir, || remove_entry(dir, true)) {
                 Ok(false) => keep.extend(dir.ancestors().skip(1).map(Path::to_owned)),
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                    errors.lock().unwrap().push(format!("{}: {e}", dir.display()));
+                    errors.lock().unwrap_or_else(|e| e.into_inner()).push(format!("{}: {e}", dir.display()));
                 }
                 _ => {}
             }
         }
-        let errors = errors.into_inner().unwrap();
+        let errors = errors.into_inner().unwrap_or_else(|e| e.into_inner());
         if !errors.is_empty() {
             return Err(JobError { message: tf!("Не удалено: {}", "Could not delete: {}", ja: "削除できませんでした: {}", pt: "Não foi possível excluir: {}", zh: "无法删除：{}", es: "No se pudo eliminar: {}", de: "Konnte nicht löschen: {}", fr: "Impossible de supprimer : {}", tr: "Silinemedi: {}", tw: "無法刪除：{}", uk: "Не видалено: {}", errors[..errors.len().min(5)].join("\n")), invalidate_undo: true });
         }
