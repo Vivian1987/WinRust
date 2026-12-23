@@ -80,9 +80,20 @@ pub fn parse(b: &mut [u8]) -> Option<(u64, Rec)> {
                     }
                 }
             }
-        } else if ty == 0x80 {
+        } else if ty == 0x80 && rd(b, o + 0x09, 1)? == 0 {
             if !nonres { logical += rd(b, o + 0x10, 4)?; }
-            else if rd(b, o + 0x10, 8)? == 0 { alloc += rd(b, o + 0x28, 8)?; logical += rd(b, o + 0x30, 8)?; }
+            else if rd(b, o + 0x10, 8)? == 0 {
+                let attr_flags = rd(b, o + 0x0C, 2)?;
+                let comp_unit = rd(b, o + 0x22, 2)?;
+                let is_comp_or_sparse = (attr_flags & 0x8001 != 0) && comp_unit > 0;
+                let on_disk = if is_comp_or_sparse {
+                    rd(b, o + 0x40, 8).unwrap_or(0)
+                } else {
+                    rd(b, o + 0x28, 8)?
+                };
+                alloc += on_disk;
+                logical += rd(b, o + 0x30, 8)?;
+            }
         }
         o += len;
     }
@@ -128,6 +139,7 @@ pub fn scan(drive: char) -> Result<HashMap<u32, Rec>, String> {
     let rec0 = out[12..12 + rs].to_vec();
     // the ioctl already hands back a record with the fixups undone (raw reads below do not)
     let runs = data_runs(&rec0).ok_or_else(|| t!("в записи $MFT нет потоков $DATA", "no $DATA runs in the $MFT record", ja: "$MFT レコードに $DATA のランがありません", pt: "não há runs $DATA no registro $MFT", zh: "$MFT 记录里没有 $DATA 数据运行", es: "el registro de $MFT no tiene tramos de $DATA", de: "keine $DATA-Läufe im $MFT-Eintrag", tr: "$MFT kaydında $DATA akışı yok", tw: "$MFT 記錄中沒有 $DATA 資料區段", uk: "у записі $MFT немає потоків $DATA").to_string())?;
+    if vd.MftValidDataLength <= 0 { return Err(t!("размер таблицы MFT равен нулю", "the MFT valid data length is zero", tw: "MFT 有效資料長度為零", uk: "розмір таблиці MFT дорівнює нулю").to_string()); }
     let mut left = vd.MftValidDataLength as u64; // bytes of the table still to read
     let mut recs = HashMap::with_capacity(left as usize / rs / 2);
     let (mut idx, mut buf) = (0u32, vec![0u8; 4 << 20]);
