@@ -1208,6 +1208,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             hide_taskbar_if_shown();
             desk_icons::ensure();
             if work_area_drifted() && may_fix_drift() { fix_work_area_drift(hwnd); }
+            if wp == 1 { keep_maximized_clear_of_bar(GetForegroundWindow()); }
             refresh_status();
             note_front();
             argus::poll(hwnd); // an Argus readings strip is taken over, followed, or given back here
@@ -2009,6 +2010,24 @@ mod tests {
         assert!(eq(super::maximized_rect(was_left, left_bar, want, 8, 8, false), RECT { left: -8, top: -8, right: 1928, bottom: 1040 }));
     }
 
+    #[test]
+    fn trims_visible_top_overlap_without_removing_invisible_resize_border() {
+        let screen = [0, 0, 1920, 1080];
+        let work = [0, 60, 1920, 1080];
+        let outer = [-9, -9, 1929, 1089];
+        let fitted = [-9, 51, 1929, 1089];
+        assert_eq!(super::trim_reserved_edges(outer, screen, screen, work), fitted);
+        assert_eq!(super::trim_reserved_edges(fitted, work, screen, work), fitted);
+        assert_eq!(super::trim_reserved_edges(outer, screen, screen, screen), outer);
+    }
+
+    #[test]
+    fn trims_only_reserved_edges_on_a_secondary_monitor() {
+        let screen = [-1920, -300, 0, 780];
+        let work = [-1920, -300, 0, 732];
+        let outer = [-1929, -309, 9, 789];
+        assert_eq!(super::trim_reserved_edges(outer, screen, screen, work), [-1929, -309, 9, 741]);
+    }
     #[test]
     fn frame_overhang_respects_borderless_and_custom_inset_windows() {
         use windows_sys::Win32::Foundation::RECT;

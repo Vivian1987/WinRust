@@ -3,7 +3,10 @@
 
 use super::*;
 
+type FitAttempt = (isize, [i32; 4], [i32; 4], [i32; 4]);
+
 thread_local! {
+    static LAST_FIT_ATTEMPT: Cell<Option<FitAttempt>> = const { Cell::new(None) };
     pub(super) static BAR_WORK: Cell<(i32, i32, i32, i32)> = const { Cell::new((-1, -1, -1, -1)) }; // last work area reserved by place()
     pub(super) static BAR_SCREEN: Cell<[i32; 4]> = const { Cell::new([0, 0, 0, 0]) }; // bar monitor when BAR_WORK was computed
     pub(super) static LAST_APPBAR: Cell<(u32, i32, i32, i32, i32)> = const { Cell::new((u32::MAX, 0, 0, 0, 0)) }; // last (edge, rect) sent via ABM_SETPOS
@@ -205,6 +208,74 @@ pub(super) fn maximized_rect(r: RECT, old: RECT, want: RECT, fx: i32, fy: i32, r
     }
 }
 
+/// Trim observable overlap at an edge that a bar reserved. The outer rect includes invisible resize borders,
+/// so move each offending edge by the amount its visible frame crosses the reservation.
+pub(super) fn trim_reserved_edges(outer: [i32; 4], visible: [i32; 4], screen: [i32; 4], work: [i32; 4]) -> [i32; 4] {
+    let mut r = outer;
+    for i in 0..2 {
+        if work[i] > screen[i] && visible[i] < work[i] {
+            r[i] += work[i] - visible[i];
+        }
+        if work[i + 2] < screen[i + 2] && visible[i + 2] > work[i + 2] {
+            r[i + 2] -= visible[i + 2] - work[i + 2];
+        }
+    }
+    r
+}
+
+/// Some apps maximize themselves using cached monitor bounds even after the correct work area was published.
+/// Check the foreground window on the existing timer so maximizing in place needs no extra WinEvent hook.
+pub(super) unsafe fn keep_maximized_clear_of_bar(w: HWND) {
+    let candidate = || {
+        if w.is_null() || IsWindowVisible(w) == 0 || IsIconic(w) != 0 || IsZoomed(w) == 0 {
+            return None;
+        }
+        let mut mi: MONITORINFO = zeroed();
+        mi.cbSize = size_of::<MONITORINFO>() as u32;
+        if GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mut mi) == 0 {
+            return None;
+        }
+        let rect = |r: RECT| [r.left, r.top, r.right, r.bottom];
+        let screen = rect(mi.rcMonitor);
+        let work = if screen == BAR_SCREEN.get() {
+            let (l, t, r, b) = BAR_WORK.get();
+            [l, t, r, b]
+        } else {
+            second::reserved_work_area(screen)?
+        };
+        if work == screen || work[0] >= work[2] || work[1] >= work[3] {
+            return None;
+        }
+        let mut outer: RECT = zeroed();
+        if GetWindowRect(w, &mut outer) == 0 {
+            return None;
+        }
+        let style = GetWindowLongW(w, GWL_STYLE) as u32;
+        if bare(style) && covers_monitor(outer, mi.rcMonitor, false, true, || None) {
+            return None;
+        }
+        let mut cloaked = 0u32;
+        DwmGetWindowAttribute(w, 14, &mut cloaked as *mut _ as _, 4);
+        let mut visible: RECT = zeroed();
+        if cloaked != 0 || DwmGetWindowAttribute(w, 9, &mut visible as *mut _ as _, size_of::<RECT>() as u32) != 0 {
+            return None;
+        }
+        let (outer, visible) = (rect(outer), rect(visible));
+        let next = trim_reserved_edges(outer, visible, screen, work);
+        if next == outer || next[0] >= next[2] || next[1] >= next[3] || IsHungAppWindow(w) != 0 {
+            return None;
+        }
+        Some(((w as isize, outer, visible, work), next))
+    };
+    if let Some((attempt, [l, t, r, b])) = candidate() {
+        if LAST_FIT_ATTEMPT.replace(Some(attempt)) != Some(attempt) {
+            SetWindowPos(w, null_mut(), l, t, r - l, b - t, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+        }
+    } else {
+        LAST_FIT_ATTEMPT.set(None);
+    }
+}
+
 /// A window that was already maximized keeps its old bounds when the work area shrinks or grows back (e.g. after
 /// Explorer briefly reserves its hidden taskbar edge on a display resolution switch): resize it without restoring.
 pub(super) unsafe extern "system" fn fit_maximized(h: HWND, lp: isize) -> i32 {
@@ -218,7 +289,7 @@ pub(super) unsafe extern "system" fn fit_maximized(h: HWND, lp: isize) -> i32 {
         return 1;
     }
     let style = GetWindowLongW(h, GWL_STYLE) as u32;
-    if covers_monitor(r, wf.screen, style & WS_CAPTION == WS_CAPTION, true, || None) {
+    if bare(style) && covers_monitor(r, wf.screen, false, true, || None) {
         return 1; // borderless fullscreen window with WS_MAXIMIZE set: leave it alone
     }
     let pad = GetSystemMetrics(SM_CXPADDEDBORDER);

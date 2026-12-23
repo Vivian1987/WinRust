@@ -197,6 +197,9 @@ pub(crate) fn bare(style: u32) -> bool {
 }
 
 unsafe fn window_covers_monitor(w: HWND, monitor: RECT, style: u32, zoomed: bool) -> bool {
+    if zoomed && !bare(style) {
+        return false;
+    }
     let mut outer: RECT = zeroed();
     if GetWindowRect(w, &mut outer) == 0 {
         return false;

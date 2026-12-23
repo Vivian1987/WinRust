@@ -315,6 +315,15 @@ pub(crate) unsafe fn sync() {
     update(BAR.load(Relaxed) as HWND);
 }
 
+/// The work area reserved by a secondary bar, if the monitor has one.
+pub(crate) unsafe fn reserved_work_area(m: [i32; 4]) -> Option<[i32; 4]> {
+    if i18n::style::autohide() || !bars().iter().any(|b| b.1 == m) {
+        return None;
+    }
+    let b = real_bar(m);
+    Some(work(m, b[3] - b[1], at_top()))
+}
+
 /// Hidden under a fullscreen window of its monitor, and with auto-hide while the pointer is away.
 pub(crate) unsafe fn update(main: HWND) {
     let list = bars();
