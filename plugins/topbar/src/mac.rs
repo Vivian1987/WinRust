@@ -921,6 +921,10 @@ pub(crate) unsafe fn label(i: i32) -> String {
 
 /// The time and the date on one line.
 pub(crate) unsafe fn clock_line() -> String {
+    if settings::clock_format::custom() {
+        let (a, b) = clock_texts();
+        return if b.is_empty() { a } else { format!("{a}  •  {b}") };
+    }
     let mut t: SYSTEMTIME = zeroed();
     GetLocalTime(&mut t);
     let mut b = [0u16; 40];
