@@ -585,8 +585,9 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
             }
             // Win+Space / Win+Shift+Space: without explorer nobody switches the keyboard layout (Alt+Shift still works, the
             // system handles that one itself). Our own Start in front: the system switcher's request never reaches the elevated
-            // bar (UIPI drops it), so it is done here too (#105).
-            if (!system_switcher() || own_foreground()) && k.vkCode == VK_SPACE as u32 && held_win() && !held(VK_CONTROL) && !held(VK_MENU) {
+            // bar (UIPI drops it), so it is done here too (#105). Next to explorer its switcher is only the fallback (timer 7):
+            // it can stop reacting to the key until explorer restarts.
+            if (!system_switcher() || own_foreground() || lang::OWN_SWITCH.load(Relaxed)) && k.vkCode == VK_SPACE as u32 && held_win() && !held(VK_CONTROL) && !held(VK_MENU) {
                 if down0 {
                     suppress_start(); // a key between Win down and up: no Start menu on release
                     PostMessageW(BAR.load(Relaxed) as HWND, NEXT_LANG, held(VK_SHIFT) as usize, 0);

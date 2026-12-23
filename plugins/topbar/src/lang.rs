@@ -27,6 +27,26 @@ unsafe fn choices(own: bool) -> (Vec<Choice>, Choice) {
     (list, (current, selected))
 }
 
+/// The keyboard hook takes Win+Space for the bar also next to Explorer, whose own switcher can stop reacting until Explorer
+/// is restarted. Explorer keeps the key only while `choices` could not tell every input method apart.
+pub(crate) static OWN_SWITCH: AtomicBool = AtomicBool::new(false);
+
+/// Every language has at most one text service (IME): several of them share a layout, and a layout request cannot pick one.
+fn one_service_each(langs: &[u16], services: impl Fn(u16) -> usize) -> bool {
+    langs.iter().all(|&lang| services(lang) < 2)
+}
+
+/// Asked again when the window in front or its layout changes: an input method was added in Settings meanwhile.
+unsafe fn update_own_switch(source: (isize, isize)) {
+    thread_local!(static ASKED: Cell<(isize, isize)> = const { Cell::new((0, 0)) });
+    if ASKED.replace(source) != source {
+        let mut langs: Vec<u16> = layouts().0.into_iter().map(|k| k as u16).collect();
+        langs.sort_unstable();
+        langs.dedup();
+        OWN_SWITCH.store(one_service_each(&langs, |lang| profile::enabled(lang).len()), Relaxed);
+    }
+}
+
 thread_local! {
     pub(super) static LANG_TRY: Cell<(u32, usize, usize, isize)> = const { Cell::new((0, 0, 0, 0)) }; // (thread, layout before, layout asked for, window asked) of the last switch, checked by timer 7
 }
@@ -37,7 +57,20 @@ use windows_sys::Win32::{System::{SystemServices::LANG_CHINESE, Threading::GetCu
 pub(crate) unsafe fn layouts() -> (Vec<HKL>, HKL) {
     let mut l: [HKL; 32] = [null_mut(); 32];
     let n = GetKeyboardLayoutList(32, l.as_mut_ptr()).clamp(0, 32) as usize;
-    (l[..n].to_vec(), GetKeyboardLayout(GetWindowThreadProcessId(app_window(), null_mut())))
+    (l[..n].to_vec(), GetKeyboardLayout(input_thread(app_window())))
+}
+
+/// The thread whose layout window `w` types with. A console window reports the thread of the program inside it, which has no
+/// layout (0): its input runs in conhost, the owner of its IME window.
+unsafe fn input_thread(w: HWND) -> u32 {
+    let tid = GetWindowThreadProcessId(w, null_mut());
+    if GetKeyboardLayout(tid).is_null() {
+        let ime = ImmGetDefaultIMEWnd(w);
+        if !ime.is_null() {
+            return GetWindowThreadProcessId(ime, null_mut());
+        }
+    }
+    tid
 }
 
 /// How an HKL points at a KLID: a direct 16-bit id (`%08X`), or a `Layout Id` to look up under Keyboard Layouts.
@@ -281,6 +314,9 @@ pub(crate) unsafe fn next_lang(bar: HWND, back: bool) {
     let (next, tip) = l[match (i, back) { (Some(i), false) => (i + 1) % n, (Some(i), true) => (i + n - 1) % n, (None, _) => 0 }];
     if let Some(tip) = tip {
         KillTimer(bar, 7);
+        if !own && next != cur.0 {
+            set_lang(bar, next); // activating the service alone leaves the layout of another program as it was
+        }
         tip.activate();
         refresh_lang();
     } else if own {
@@ -361,7 +397,7 @@ pub(super) fn lang_retry(before: usize, now: usize, asked: isize, current: isize
 /// Asks the app in front to switch to layout `next` (the bar's own thread cannot change another app's language).
 pub(crate) unsafe fn set_lang(bar: HWND, next: HKL) {
     let w = app_window();
-    let tid = GetWindowThreadProcessId(w, null_mut());
+    let tid = input_thread(w);
     let cur = GetKeyboardLayout(tid);
     let target = focused_window(tid, w);
     PostMessageW(target, WM_INPUTLANGCHANGEREQUEST, 0, next as isize);
@@ -405,7 +441,7 @@ pub(crate) unsafe fn init(bar: HWND) {
     thread::spawn(move || {
         while let Ok(target) = rx.recv() {
             let target = target as HWND;
-            let layout = GetKeyboardLayout(GetWindowThreadProcessId(target, null_mut()));
+            let layout = GetKeyboardLayout(input_thread(target));
             let label = lang_name(target, layout);
             LANG_RESULT.lock().unwrap().replace((target as isize, layout as isize, label));
             if PostMessageW(bar as HWND, LANG_READY, 0, 0) == 0 {
@@ -435,12 +471,13 @@ pub(crate) unsafe fn lang_ready(bar: HWND) {
         return;
     };
     let target = lang_target();
-    let layout = GetKeyboardLayout(GetWindowThreadProcessId(target, null_mut()));
+    let layout = GetKeyboardLayout(input_thread(target));
     let source = (result.0, result.1);
     if source != (target as isize, layout as isize) {
         refresh_lang();
         return;
     }
+    update_own_switch(source);
     let changed = profile::update(layout);
     if changed { LANG_SOURCE.set(None); }
     if update_language_label(&result) || changed {
@@ -520,6 +557,14 @@ fn language_label_keeps_only_its_source_on_timeout() {
     assert!(update_language_label(&(1, 43, Some("英".into()))));
     assert!(update_language_label(&(1, 42, None)));
     assert_eq!(LANG_LABEL.with_borrow(|shown| shown.clone()), "—");
+}
+
+#[test]
+fn win_space_is_ours_only_without_services_sharing_a_layout() {
+    let services = |lang| match lang { 0x411 => 1, 0x804 => 2, _ => 0 };
+    assert!(one_service_each(&[0x409, 0x809, 0x411], services), "plain keyboards and one Japanese IME");
+    assert!(!one_service_each(&[0x409, 0x804], services), "two Chinese IMEs share a layout: Explorer's switcher");
+    assert!(one_service_each(&[], services));
 }
 
 #[test]
