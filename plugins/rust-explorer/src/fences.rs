@@ -272,8 +272,24 @@ fn load_text(s: &str) -> Vec<Fence> {
         f.active = saved.unwrap_or(f.sheets.len() - 1).min(f.sheets.len() - 1);
         // saved by an older build (or with fewer tabs): never come back narrower than its title controls
         f.w = f.w.max(min_fence_width(f.sheets.len()));
+        // Mapping now defaults the tab title to the folder's own name. Migrate mirrors saved by earlier builds while
+        // their title is still the generated blank-sheet name ("Fence 6" / "收纳格 6"); custom names are preserved.
+        for sh in &mut f.sheets {
+            if let Some(folder) = sh.folder.as_deref() {
+                if looks_auto_sheet_title(&sh.title) {
+                    if let Some(name) = folder_sheet_title(folder) { sh.title = name; }
+                }
+            }
+        }
         f
     }).collect()
+}
+
+/// True for the names generated when adding a blank sheet (`<Fence word> <number>`), so a mirror created before the
+/// default-title behavior can be renamed on load without overwriting a name the user chose deliberately.
+fn looks_auto_sheet_title(title: &str) -> bool {
+    let Some((prefix, number)) = title.rsplit_once(' ') else { return false };
+    !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()) && matches!(prefix.to_lowercase().as_str(), "fence" | "收纳格" | "收納格")
 }
 
 /// Writes the fences to their file (the desktop's own names only: items keep living in the desktop folder).
@@ -2619,5 +2635,14 @@ mod tests {
         assert_eq!(folder_sheet_title(Path::new(r"D:\OneDrive\项目资料")).as_deref(), Some("项目资料"));
         assert_eq!(folder_sheet_title(Path::new(r"D:\OneDrive\项目资料\")).as_deref(), Some("项目资料"));
         assert_eq!(folder_sheet_title(Path::new(r"C:\")), None); // drive roots have no final component
+        assert!(looks_auto_sheet_title("Fence 6"));
+        assert!(looks_auto_sheet_title("收纳格 12"));
+        assert!(!looks_auto_sheet_title("Fence Project"));
+        assert!(!looks_auto_sheet_title("我的项目资料"));
+        // Mirrors saved before default naming migrate from an auto title; deliberate custom titles survive reload.
+        let old = "fence\t10\t20\t400\t300\nsheet\tFence 6\tfolder\tD:\\OneDrive\\项目资料\ticons\t75\n";
+        assert_eq!(load_text(old)[0].sheets[0].title, "项目资料");
+        let custom = "fence\t10\t20\t400\t300\nsheet\t我的资料\tfolder\tD:\\OneDrive\\项目资料\ticons\t75\n";
+        assert_eq!(load_text(custom)[0].sheets[0].title, "我的资料");
     }
 }
