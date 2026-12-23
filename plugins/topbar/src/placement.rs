@@ -151,7 +151,7 @@ pub(super) unsafe fn fix_work_area_drift(hwnd: HWND) {
     }
     // the other monitors too: after a restart Explorer's hidden secondary taskbars gave their strips back after our bars
     // had claimed theirs, and only the primary was put right, so maximized windows went under the side bars for good
-    second::sync();
+    second::repair_work_areas();
 }
 
 /// Explorer and display changes can reset the work area after the bar has already claimed its edge.

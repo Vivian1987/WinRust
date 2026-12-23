@@ -276,6 +276,25 @@ pub(crate) unsafe fn drifted(primary: Option<([i32; 4], [i32; 4])>) -> bool {
     workarea::drifted(primary, &others, at_top())
 }
 
+/// Repair lost strips without changing z-order or repainting bars on unaffected monitors.
+pub(crate) unsafe fn repair_work_areas() {
+    let list = if enabled() { with_bar() } else { Vec::new() };
+    let barred: Vec<_> = list.iter().map(|b| b.0).collect();
+    if bars().iter().map(|b| b.1).ne(barred.iter().copied()) {
+        sync();
+        return;
+    }
+    for (m, current) in list {
+        let b = real_bar(m);
+        let strip = if i18n::style::autohide() { 0 } else { b[3] - b[1] };
+        let want = work(m, strip, at_top());
+        if current != want { set_work_area(rect(want)); }
+    }
+    for (m, current) in free_work_areas(&barred) {
+        if current != m { set_work_area(rect(m)); }
+    }
+}
+
 /// Creates, moves or removes the bars to match the monitors and settings. Called whenever the main bar is placed.
 pub(crate) unsafe fn sync() {
     APPLIED.set(Some(hidden()));
