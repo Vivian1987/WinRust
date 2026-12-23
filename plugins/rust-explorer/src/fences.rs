@@ -185,6 +185,12 @@ struct ItemDrag {
 }
 static ITEM_DRAG: Mutex<Option<ItemDrag>> = Mutex::new(None);
 
+/// Rubber-band selection started on a fence's blank client area. `start`/`current` are fence-client pixels; the live
+/// selection is recomputed as item cells intersect the rectangle.
+#[derive(Clone, Copy)]
+struct Marquee { fence: usize, start: POINT, current: POINT }
+static MARQUEE: Mutex<Option<Marquee>> = Mutex::new(None);
+
 /// What `move_sheet` changed: the destination's final index, the moved sheet's new active slot there, and the window
 /// handle of a source fence that became empty and must be destroyed outside the state lock.
 #[derive(Debug, PartialEq)]
@@ -427,6 +433,7 @@ pub(super) fn load_and_show(h: HWND) {
         if let Ok(mut f) = FENCES.lock() { *f = fences; }
         save(); // normalize: a fresh install writes an empty file, so a later first save has something to grow from
     }
+    refresh_folder_sheets(); // a mirror sheet's items are a runtime cache of its saved folder; fill it before painting
     let idxs: Vec<usize> = FENCES.lock().map(|f| (0..f.len()).collect()).unwrap_or_default();
     for i in idxs { show(h, i); }
 }
@@ -475,6 +482,7 @@ pub(super) fn apply_opacity(hwnd: HWND) {
 
 /// Every fence takes the bar's current opacity and colour: the desktop's 2 s tick calls it.
 pub(super) fn refresh_look() {
+    refresh_folder_sheets(); // mapped folders also pick up added/removed files on this periodic refresh
     let hwnds: Vec<isize> = FENCES.lock().map(|f| f.iter().map(|f| f.hwnd.get()).collect()).unwrap_or_default();
     for hwnd in hwnds { if hwnd != 0 { apply_opacity(hwnd as *mut _); unsafe { InvalidateRect(hwnd as *mut _, ptr::null(), 0) }; } }
 }
@@ -679,6 +687,66 @@ fn item_at(pt: POINT, sh: &Sheet, w: i32, n: usize) -> Option<usize> {
     None
 }
 
+/// Items whose laid-out cell intersects the rectangle dragged from `start` to `end` in fence-client pixels. The
+/// rectangle is normalized, so dragging in any direction works; an empty or one-dimensional drag selects nothing.
+fn marquee_hits(sheet: &Sheet, client_width: i32, start: POINT, end: POINT) -> Vec<usize> {
+    let (l, r) = (start.x.min(end.x), start.x.max(end.x));
+    let (t, b) = (start.y.min(end.y), start.y.max(end.y));
+    if l == r || t == b { return vec![]; }
+    let mut hits = vec![];
+    for k in 0..sheet.items.len() {
+        let (x, y, cw, ch) = match sheet.view {
+            View::Icons => icon_slot(k, client_width, sheet.scale),
+            View::List => (PAD, list_slot(k).0, client_width - PAD * 2, list_slot(k).1),
+        };
+        if x < r && x + cw > l && y < b && y + ch > t { hits.push(k); }
+    }
+    hits
+}
+
+/// Reads a mirrored folder's direct children for its sheet. `std::fs::read_dir` follows the sync-root / reparse paths
+/// used by OneDrive and lists cloud-placeholder names without downloading file contents. Names are sorted
+/// case-insensitively so the wall does not reshuffle between enumerations. None on an unavailable folder: the caller
+/// keeps its last successfully loaded names.
+fn folder_names(folder: &Path) -> Option<Vec<String>> {
+    let rd = fs::read_dir(folder).ok()?;
+    let mut names: Vec<String> = rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    names.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| a.cmp(b)));
+    Some(names)
+}
+
+/// Refreshes one folder-backed sheet's runtime item list. `items` is only a cache for a mirror sheet (never written
+/// to fences.txt, which stores the folder path instead). True when the visible contents changed.
+fn refresh_sheet_folder(sheet: &mut Sheet) -> bool {
+    let Some(folder) = sheet.folder.clone() else { return false };
+    let Some(names) = folder_names(&folder) else { return false };
+    if sheet.items == names { return false; }
+    sheet.items = names;
+    true
+}
+
+/// Re-enumerates every mirrored folder on the UI thread. Called before saved fences are shown, right after choosing a
+/// folder, and from the desktop's existing periodic look refresh so added/removed files appear without remapping.
+fn refresh_folder_sheets() {
+    let mut changed = vec![];
+    if let Ok(mut fences) = FENCES.lock() {
+        for f in fences.iter_mut() {
+            let mut dirty = false;
+            let mut active_changed = false;
+            for (k, sh) in f.sheets.iter_mut().enumerate() {
+                if sh.folder.is_none() { continue; }
+                if refresh_sheet_folder(sh) {
+                    dirty = true;
+                    if k == f.active { active_changed = true; }
+                }
+            }
+            if active_changed { f.sel.borrow_mut().clear(); }
+            if dirty { changed.push(f.hwnd.get()); }
+        }
+    }
+    invalidate_hwnds(&changed);
+}
+
 /// The real path of an item name: a folder sheet's folder, else the first desktop folder (the user's, then the
 /// public one) that holds the name — the listing merges both, so a fence may hold either kind.
 fn item_path(sheet: &Sheet, name: &str) -> PathBuf {
@@ -835,6 +903,7 @@ unsafe fn paint(h: HWND, i: usize) {
     unsafe {
     let c = colors();
     let drag = SHEET_DRAG.lock().ok().and_then(|d| *d).filter(|d| d.dragging);
+    let marquee = MARQUEE.lock().ok().and_then(|m| *m).filter(|m| m.fence == i);
     let Ok(mut f) = FENCES.lock() else { return };
     let Some(f) = f.get_mut(i) else { return };
     let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
@@ -947,9 +1016,26 @@ unsafe fn paint(h: HWND, i: usize) {
         }
     }
     if n == 0 {
-        let hint = t!("把桌面图标拖进来", "Drop desktop icons here", ja: "デスクトップのアイコンをここへ", pt: "Solte ícones aqui", zh: "把桌面图标拖进来", es: "Arrastra iconos aquí", de: "Symbole hier ablegen", fr: "Déposez des icônes ici", tr: "Simgeleri buraya bırak", tw: "把桌面圖示拖進來", ko: "아이콘을 여기에 끌어놓기");
+        let hint = if sh.dir().is_some() {
+            t!("Папка пуста или недоступна", "Folder is empty or unavailable", ja: "フォルダーが空か利用できません", pt: "A pasta está vazia ou indisponível", zh: "文件夹为空或无法访问", es: "La carpeta está vacía o no está disponible", de: "Ordner ist leer oder nicht verfügbar", fr: "Dossier vide ou indisponible", tr: "Klasör boş veya kullanılamıyor", tw: "資料夾是空的或無法存取", ko: "폴더가 비어 있거나 사용할 수 없음")
+        } else {
+            t!("把桌面图标拖进来", "Drop desktop icons here", ja: "デスクトップのアイコンをここへ", pt: "Solte ícones aqui", zh: "把桌面图标拖进来", es: "Arrastra iconos aquí", de: "Symbole hier ablegen", fr: "Déposez des icônes ici", tr: "Simgeleri buraya bırak", tw: "把桌面圖示拖進來", ko: "아이콘을 여기에 끌어놓기")
+        };
         let tr = RECT { left: PAD, top: title_h + PAD, right: rc.right - PAD, bottom: rc.bottom - PAD };
         text_at(&mut surf, hint, tr, c.dim, false);
+    }
+    // Rubber-band outline and translucent accent fill are drawn last, above icons and labels.
+    if let Some(m) = marquee {
+        let r = RECT { left: m.start.x.min(m.current.x), top: m.start.y.min(m.current.y), right: m.start.x.max(m.current.x), bottom: m.start.y.max(m.current.y) };
+        if r.right > r.left && r.bottom > r.top {
+            let edge = sc(1).max(1);
+            surf.fill_round(r, desk_icons::argb((body_a / 5).max(28), c.accent), 0);
+            let stroke = desk_icons::argb(255, c.accent);
+            surf.fill_round(RECT { right: r.right, bottom: r.top + edge, ..r }, stroke, 0);
+            surf.fill_round(RECT { top: r.bottom - edge, ..r }, stroke, 0);
+            surf.fill_round(RECT { right: r.left + edge, ..r }, stroke, 0);
+            surf.fill_round(RECT { left: r.right - edge, ..r }, stroke, 0);
+        }
     }
     surf.premultiply();
     // the surface goes up through a DIB section the window shows as a whole
@@ -1143,9 +1229,11 @@ unsafe fn bg_menu(h: HWND, i: usize, at: POINT) {
     }
     if want_map {
         if let Some(dir) = pick_folder(GetParent(h)) {
+            let names = folder_names(Path::new(&dir)).unwrap_or_default();
+            trace(&format!("fence{i} map folder {dir:?}: {} entries", names.len()));
             if let Ok(mut f) = FENCES.lock() {
                 if let Some(f) = f.get_mut(i) {
-                    if let Some(s) = f.sheets.get_mut(f.active) { s.folder = Some(PathBuf::from(&dir)); s.items.clear(); f.sel.borrow_mut().clear(); changed = true; }
+                    if let Some(s) = f.sheets.get_mut(f.active) { s.folder = Some(PathBuf::from(&dir)); s.items = names; f.sel.borrow_mut().clear(); changed = true; }
                 }
             }
         }
@@ -1462,6 +1550,35 @@ unsafe fn update_sheet_drag_move(h: HWND, i: usize, lp: LPARAM) -> bool {
     }
 }
 
+/// Live rubber-band update while the fence holds capture. Replaces the selection with the items touched by the current
+/// rectangle (or none while the rectangle has no area), and repaints the fence to move the outline and highlights.
+unsafe fn update_marquee_move(h: HWND, i: usize, lp: LPARAM) -> bool {
+    let pt = POINT { x: lp as i16 as i32, y: lp as i16 as i32 };
+    let current = {
+        let mut g = MARQUEE.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(m) = g.as_mut() else { return false };
+        if m.fence != i { return false; }
+        m.current = pt;
+        *m
+    };
+    let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    unsafe { GetClientRect(h, &mut rc) };
+    if let Ok(mut fences) = FENCES.lock() {
+        if let Some(f) = fences.get_mut(i) {
+            let hits = match f.sheets.get(f.active) {
+                Some(sh) => marquee_hits(sh, rc.right, current.start, current.current),
+                None => vec![],
+            };
+            let mut sel = f.sel.borrow_mut();
+            sel.items = hits;
+            sel.anchor = None;
+        }
+    }
+    // Repaint on every move: the outline follows the pointer even while it is between or outside item cells.
+    unsafe { InvalidateRect(h, ptr::null(), 0) };
+    true
+}
+
 /// A left-move while an item press is captured: until the system drag threshold it is still a click; after it the
 /// whole selection is being dragged out, with a move cursor and dimmed highlight.
 unsafe fn update_item_drag_move(h: HWND, i: usize, lp: LPARAM) -> bool {
@@ -1745,7 +1862,11 @@ unsafe extern "system" fn fence_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
                 return 0;
             }
             clear_selections(); // blank body of a fence: same as clicking its chrome
-            trace(&format!("fence{i} down background"));
+            // Holding the left button on blank space starts a rubber-band selection over the active sheet's items.
+            let start = POINT { x: lp as i16 as i32, y: (lp >> 16) as i16 as i32 };
+            *MARQUEE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Marquee { fence: i, start, current: start });
+            SetCapture(h);
+            trace(&format!("fence{i} down background -> marquee start ({},{})", start.x, start.y));
             InvalidateRect(h, ptr::null(), 0);
             0
         }
@@ -1783,6 +1904,7 @@ unsafe extern "system" fn fence_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
             if sheet_dragging || item_dragging { SetCursor(LoadCursorW(ptr::null_mut(), IDC_SIZEALL)); 1 } else { DefWindowProcW(h, m, wp, lp) }
         }
         WM_MOUSEMOVE => {
+            if update_marquee_move(h, i, lp) { return 0; }
             if update_item_drag_move(h, i, lp) { return 0; }
             if update_sheet_drag_move(h, i, lp) { return 0; }
             // re-entrancy guard: SetWindowPos below can dispatch messages back into this proc while the track state
@@ -1826,6 +1948,13 @@ unsafe extern "system" fn fence_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
             trace(&format!("up/capturechanged msg={m}"));
             // ReleaseCapture() dispatches WM_CAPTURECHANGED synchronously back into this proc: both states are taken
             // and every lock dropped BEFORE releasing, so the re-entrant arm does not deadlock or finish twice.
+            let marquee = MARQUEE.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if let Some(q) = marquee {
+                if q.fence == i {
+                    if m == WM_LBUTTONUP { ReleaseCapture(); }
+                    return 0;
+                }
+            }
             let item_drag = ITEM_DRAG.lock().unwrap_or_else(|e| e.into_inner()).take();
             if let Some(d) = item_drag {
                 if m == WM_LBUTTONUP {
@@ -2001,19 +2130,19 @@ fn register_drop(hwnd: isize, i: usize) {
     unsafe { let _ = RegisterDragDrop(windows::Win32::Foundation::HWND(hwnd as *mut _), &t); }
 }
 
-/// Windows' folder dialog (the same as rust-settings'): None when cancelled.
+/// Modern Windows folder picker (IFileOpenDialog with FOS_PICKFOLDERS). Unlike SHBrowseForFolder it supports the
+/// OneDrive / cloud sync-root namespace and returns the real filesystem path via SIGDN_FILESYSPATH. None = cancelled.
 fn pick_folder(owner: HWND) -> Option<String> {
-    use windows::Win32::UI::Shell::{BIF_NEWDIALOGSTYLE, BIF_RETURNONLYFSDIRS, BROWSEINFOW, SHBrowseForFolderW, SHGetPathFromIDListW};
-    let mut info: BROWSEINFOW = unsafe { std::mem::zeroed() };
-    info.hwndOwner = windows::Win32::Foundation::HWND(owner);
-    info.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
-    let mut path = [0u16; 260];
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+    use windows::Win32::UI::Shell::{FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH};
     unsafe {
-        let item = SHBrowseForFolderW(&info);
-        if item.is_null() { return None; }
-        let ok = SHGetPathFromIDListW(item, &mut path).as_bool();
-        windows::Win32::System::Com::CoTaskMemFree(Some(item as _));
-        ok.then(|| String::from_utf16_lossy(&path[..path.iter().position(|&c| c == 0).unwrap_or(0)]))
+        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let options = dialog.GetOptions().ok()?;
+        dialog.SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST).ok()?;
+        dialog.Show(Some(windows::Win32::Foundation::HWND(owner as *mut _))).ok()?;
+        let item = dialog.GetResult().ok()?;
+        let raw = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        Some(crate::openwith::take(raw))
     }
 }
 
@@ -2347,5 +2476,49 @@ mod tests {
         assert_eq!(release_names(&mut items, &[3, 0, 3, 99]), 2); // unsorted, duplicate and stale indexes are safe
         assert_eq!(items, ["B", "C", "E"]);
         assert_eq!(release_names(&mut items, &[]), 0);
+    }
+
+    #[test]
+    fn marquee_selects_items_whose_cells_intersect_the_dragged_rectangle() {
+        ui::set_dpi(96);
+        let mut sh = Sheet::new("range");
+        sh.view = View::List;
+        sh.items = (0..5).map(|k| format!("item{k}")).collect();
+        let w = 400;
+        let y0 = list_slot(0).0;
+        let start = POINT { x: 100, y: y0 + 2 };
+        let end = POINT { x: 150, y: list_slot(2).0 + 2 };
+        assert_eq!(marquee_hits(&sh, w, start, end), [0, 1, 2]);
+        assert_eq!(marquee_hits(&sh, w, end, start), [0, 1, 2], "dragging up-left selects the same range");
+        assert!(marquee_hits(&sh, w, start, start).is_empty(), "a plain click is not a band");
+        assert!(marquee_hits(&sh, w, POINT { x: 100, y: y0 + 2 }, POINT { x: 150, y: y0 + 2 }).is_empty());
+        assert!(marquee_hits(&sh, w, POINT { x: 100, y: list_slot(4).0 + 30 }, POINT { x: 150, y: list_slot(4).0 + 60 }).is_empty());
+    }
+
+    #[test]
+    fn mirrored_folder_populates_and_refreshes_its_sheet_from_disk() {
+        let base = std::env::temp_dir().join(format!("winrust-fence-mirror-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("子目录")).unwrap();
+        fs::write(base.join("Beta.txt"), b"b").unwrap();
+        fs::write(base.join("alpha.txt"), b"a").unwrap();
+        fs::write(base.join("中文.txt"), b"zh").unwrap();
+        let mut sh = Sheet::new("资料");
+        sh.folder = Some(base.clone());
+        assert!(refresh_sheet_folder(&mut sh));
+        assert_eq!(sh.items, ["alpha.txt", "Beta.txt", "中文.txt", "子目录"]);
+        assert!(!refresh_sheet_folder(&mut sh), "unchanged folder contents do not churn the sheet or selection");
+        fs::write(base.join("new.txt"), b"n").unwrap();
+        assert!(refresh_sheet_folder(&mut sh));
+        assert!(sh.items.iter().any(|n| n == "new.txt"));
+        fs::remove_file(base.join("new.txt")).unwrap();
+        assert!(refresh_sheet_folder(&mut sh));
+        assert!(!sh.items.iter().any(|n| n == "new.txt"));
+        // An unavailable folder keeps the last good listing rather than blanking it on a transient error.
+        let before = sh.items.clone();
+        sh.folder = Some(base.join("missing"));
+        assert!(!refresh_sheet_folder(&mut sh));
+        assert_eq!(sh.items, before);
+        let _ = fs::remove_dir_all(&base);
     }
 }
