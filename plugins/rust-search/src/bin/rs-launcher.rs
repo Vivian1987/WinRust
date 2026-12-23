@@ -2418,7 +2418,16 @@ fn search_host_guard() {
         SetWinEventHook(0x8000, 0x8000, null_mut(), Some(created), 0, 0, 0x0002);
         SetTimer(null_mut(), 0, 30_000, None);
         let mut m: MSG = zeroed();
-        while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
+        let mut errs = 0u32;
+        loop {
+            let r = GetMessageW(&mut m, null_mut(), 0, 0);
+            if r == 0 { break; }
+            if r < 0 {
+                errs = errs.saturating_add(1);
+                if errs > 16 { std::thread::sleep(std::time::Duration::from_millis(10)); }
+                continue;
+            }
+            errs = 0;
             if m.message == WM_TIMER {
                 kill_search_host();
             }
@@ -2494,7 +2503,16 @@ fn main() {
             std::thread::spawn(search_host_guard);
         }
         let mut msg: MSG = zeroed();
-        while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+        let mut errs = 0u32;
+        loop {
+            let r = GetMessageW(&mut msg, null_mut(), 0, 0);
+            if r == 0 { break; }
+            if r < 0 {
+                errs = errs.saturating_add(1);
+                if errs > 16 { std::thread::sleep(std::time::Duration::from_millis(10)); }
+                continue;
+            }
+            errs = 0;
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }

@@ -181,7 +181,19 @@ fn watch_stray_windows() {
     thread::spawn(|| unsafe {
         SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, ptr::null_mut(), Some(on_show), 0, 0, WINEVENT_OUTOFCONTEXT);
         let mut m: MSG = std::mem::zeroed();
-        while GetMessageW(&mut m, ptr::null_mut(), 0, 0) > 0 { TranslateMessage(&m); DispatchMessageW(&m); }
+        let mut errs = 0u32;
+        loop {
+            let r = GetMessageW(&mut m, ptr::null_mut(), 0, 0);
+            if r == 0 { break; }
+            if r < 0 {
+                errs = errs.saturating_add(1);
+                if errs > 16 { thread::sleep(Duration::from_millis(10)); }
+                continue;
+            }
+            errs = 0;
+            TranslateMessage(&m);
+            DispatchMessageW(&m);
+        }
     });
 }
 
@@ -286,7 +298,16 @@ fn hotkey_loop() {
         SetTimer(win, 1, 30_000, None);
         sync(win);
         let mut m: MSG = std::mem::zeroed();
-        while GetMessageW(&mut m, ptr::null_mut(), 0, 0) > 0 {
+        let mut errs = 0u32;
+        loop {
+            let r = GetMessageW(&mut m, ptr::null_mut(), 0, 0);
+            if r == 0 { break; }
+            if r < 0 {
+                errs = errs.saturating_add(1);
+                if errs > 16 { thread::sleep(Duration::from_millis(10)); }
+                continue;
+            }
+            errs = 0;
             match (m.message == WM_HOTKEY).then_some(m.wParam) {
                 Some(1) => winrust_common::desktop::toggle_shortcut(), // primary-only when the user opted in
                 Some(2) => { let fm = dir().join("rust-explorer.exe"); let _ = quiet(if fm.exists() { fm } else { "explorer.exe".into() }).spawn(); }

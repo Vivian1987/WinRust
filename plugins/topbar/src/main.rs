@@ -1687,7 +1687,16 @@ fn main() {
             // GetMessageW on this thread, so swapping here never delivers a key twice.
             SetTimer(null_mut(), 0, 30_000, None);
             let mut m: MSG = zeroed();
-            while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
+            let mut errs = 0u32;
+            loop {
+                let r = GetMessageW(&mut m, null_mut(), 0, 0);
+                if r == 0 { break; }
+                if r < 0 {
+                    errs = errs.saturating_add(1);
+                    if errs > 16 { thread::sleep(std::time::Duration::from_millis(10)); }
+                    continue;
+                }
+                errs = 0;
                 if m.message == WM_TIMER {
                     if !REMOTE_FG.load(Relaxed) {
                         let new = SetWindowsHookExW(WH_KEYBOARD_LL, Some(kb_hook), GetModuleHandleW(null()), 0);
@@ -1702,7 +1711,17 @@ fn main() {
             }
         });
         let mut m: MSG = zeroed();
-        while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
+        let mut errs = 0u32;
+        loop {
+            let r = GetMessageW(&mut m, null_mut(), 0, 0);
+            if r == 0 { break; }
+            // GetMessageW can return -1 transiently (e.g. ERROR_INVALID_WINDOW_HANDLE during UAC secure desktop, #1533).
+            if r < 0 {
+                errs = errs.saturating_add(1);
+                if errs > 16 { thread::sleep(std::time::Duration::from_millis(10)); }
+                continue;
+            }
+            errs = 0;
             if fly::start_admin_key(&m) { continue; }
             TranslateMessage(&m);
             DispatchMessageW(&m);
