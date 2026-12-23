@@ -30,7 +30,7 @@ The taskbar replacement. `main.rs` holds types, shared state, the window procedu
 | `fly/start_pins_ui.rs` | Start pinned-page layout, drag-and-drop, open group overlay, and inline group rename. |
 | `fly/tiles.rs` | the quick settings tiles, sliders and the media card. |
 | `fullscreen.rs` | getting out of the way of full screen windows. |
-| `gesture.rs` | three-finger touchpad swipes: which gesture a stream of contacts is, and whether Windows' setting leaves it to the bar (pure, tested). |
+| `gesture.rs` | three-finger touchpad swipes: which gesture a stream of contacts (in mm) is, per direction the bar takes (pure, tested). |
 | `geometry.rs` | where the bar and its parts go: sides, floating mode, DPI scaling and widths. |
 | `grouping.rs` | Which taskbar buttons windows share. One button per app, but a generic host process (Store apps in Application |
 | `hist.rs` | Win+V without Explorer (#171): the bar listens to the clipboard and keeps the last texts copied; Win+V lists t |
@@ -48,6 +48,7 @@ The taskbar replacement. `main.rs` holds types, shared state, the window procedu
 | `popups.rs` | the small flyout popup and the hover tooltips. |
 | `power.rs` | the power button, its menus and the keys in front of the pins. |
 | `preview_material.rs` | Per-pixel background for the two window preview popups. A normal DWM window, rather than a layered window, kee |
+| `ptp.rs` | a precision touchpad's HID reports put together into frames of contacts in mm (pure, tested). |
 | `quick.rs` | the quick settings states and switches |
 | `rec.rs` | screen recording: the session, its frame and the small window with the time and Stop. Recording tests need an unlocked desktop: `cargo test -p topbar --bin topbar recording_ -- --ignored --test-threads 1` |
 | `rec/gpu.rs` | the pictures through Desktop Duplication, all on the graphics card (a 4K screen is too slow through GDI, the fallback in `rec.rs`) |
@@ -64,10 +65,11 @@ The taskbar replacement. `main.rs` holds types, shared state, the window procedu
 | `snip.rs` | which capture hotkey the bar takes for itself |
 | `start_pins.rs` | Start menu Pinned Start Apps and Pinned Groups: pure data model, persistence, and drop-zone math (tested on the host). |
 | `status.rs` | volume, battery, network and other status readings |
+| `swipes.rs` | Windows' own three-finger swipe setting and the directions the bar takes over from Explorer; the backup file and how a run that was killed is recovered (pure, tested). |
 | `switcher.rs` | the Alt+Tab grid. |
 | `taskbar.rs` | hiding the stock Windows taskbar and bringing it back. |
 | `thumbs.rs` | window cards with live DWM previews: the Alt+Tab grid and the previews above an app button (#92). |
-| `touchpad.rs` | the precision touchpad's contacts through Raw Input, put together into frames for `gesture.rs`; acts on a recognized swipe. |
+| `touchpad.rs` | the swipes taken over from Explorer: while the bar runs it sets those directions to "Nothing" in Windows' setting and tells Explorer (its settings cache, as Settings does), the user's values come back on exit / `--restore`; Raw Input, frames, acting on a swipe. `live_swipe_setting` (ignored) tests the kill and restore paths against the real registry and Explorer. |
 | `tray.rs` | the tray host and its icons |
 | `tray_icon.rs` | The rule for a tray icon update (NIF_ICON), kept free of Windows types so it can be tested on any host. |
 | `widgets.rs` | widgets: the built-in processor and memory ones (#205) and the mods'. The `widget` blocks of the mods run in r |

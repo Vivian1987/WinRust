@@ -1,8 +1,10 @@
 //! Three-finger touchpad swipes, read from the touchpad's own contacts (touchpad.rs). Pure, so the rule is tested on the host.
 //!
-//! Windows runs its three-finger gestures in Explorer. With Explorer's taskbar hidden, "Show desktop" (swipe down) does nothing,
-//! and "Switch apps" (swipe left / right) opens Explorer's own switcher instead of the bar's, so the bar recognizes these swipes
-//! itself. A frame is the touching contacts at one moment, each as (x, y) in 0..1 of the pad.
+//! Which directions are the bar's comes from Windows' swipe setting (swipes.rs): those Explorer was told to leave alone. A frame
+//! is the touching contacts at one moment, each as (x, y) in millimetres from the pad's top left corner, so a swipe is the same
+//! length across and down whatever the pad's shape.
+
+use crate::swipes::{Dir, Take};
 
 /// What a frame asks the bar to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,26 +20,10 @@ pub(crate) enum Act {
     Cancel,
 }
 
-/// Which gestures Windows' touchpad setting gives the bar ("Three-finger gestures, Swipes").
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) struct Allow {
-    pub desktop: bool,
-    pub switch: bool,
-}
-
-impl Allow {
-    /// `ThreeFingerSlideEnabled` under HKCU\...\PrecisionTouchPad: missing or 1 "Switch apps and show desktop" (the default),
-    /// 2 "Switch desktops and show desktop" (left / right stay Windows'); 0 nothing, 3 audio, anything else a custom set,
-    /// which Windows runs itself.
-    pub(crate) fn from_slide_setting(v: Option<u32>) -> Allow {
-        Allow { desktop: matches!(v, None | Some(1) | Some(2)), switch: matches!(v, None | Some(1)) }
-    }
-}
-
-/// How far the three fingers must travel, in parts of the pad, before the swipe counts.
-const DOWN: f32 = 0.12;
-/// After the switcher opened, how far the fingers travel sideways for each further card.
-const STEP: f32 = 0.15;
+/// How far the three fingers travel before the swipe counts, in mm.
+const MOVE: f32 = 10.0;
+/// After the switcher opened, how far the fingers travel sideways for each further card, in mm.
+const STEP: f32 = 15.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum State {
@@ -68,8 +54,13 @@ fn centroid(pts: &[(f32, f32)]) -> (f32, f32) {
 }
 
 impl Tracker {
-    /// Feeds one frame of touching contacts; returns what the bar should do.
-    pub(crate) fn frame(&mut self, pts: &[(f32, f32)], allow: Allow) -> Option<Act> {
+    /// A gesture has started: a frame with no fingers must still come (or is made up when the pad goes quiet).
+    pub(crate) fn busy(&self) -> bool {
+        self.state != State::Idle
+    }
+
+    /// Feeds one frame of touching contacts; `take` says per direction (`Dir` order) what is the bar's.
+    pub(crate) fn frame(&mut self, pts: &[(f32, f32)], take: [Take; 4]) -> Option<Act> {
         match (self.state, pts.len()) {
             (State::Switching(_), 0) => {
                 self.state = State::Idle;
@@ -89,19 +80,25 @@ impl Tracker {
             (State::Armed(x0, y0), 3) => {
                 let (x, y) = centroid(pts);
                 let (dx, dy) = (x - x0, y - y0);
-                if dy.abs() >= DOWN && dy.abs() > dx.abs() {
-                    self.state = State::Done;
-                    // y grows downwards on the pad; up is Task View, which Windows still shows by itself
-                    if dy > 0.0 && allow.desktop {
-                        return Some(Act::ShowDesktop);
-                    }
-                } else if dx.abs() >= DOWN && dx.abs() > dy.abs() {
-                    if !allow.switch {
-                        self.state = State::Done;
-                    } else {
+                if dx.abs().max(dy.abs()) < MOVE {
+                    return None;
+                }
+                // y grows downwards on the pad
+                let dir = if dx.abs() > dy.abs() {
+                    if dx < 0.0 { Dir::Left } else { Dir::Right }
+                } else if dy < 0.0 {
+                    Dir::Up
+                } else {
+                    Dir::Down
+                };
+                self.state = State::Done;
+                match take[dir as usize] {
+                    Take::Desktop => return Some(Act::ShowDesktop),
+                    Take::Switch => {
                         self.state = State::Switching(x);
-                        return Some(Act::Switch { back: dx < 0.0 });
+                        return Some(Act::Switch { back: dir == Dir::Left });
                     }
+                    Take::None => {}
                 }
             }
             (State::Switching(x0), 3) => {
@@ -123,113 +120,126 @@ impl Tracker {
 mod tests {
     use super::*;
 
-    const ALL: Allow = Allow { desktop: true, switch: true };
+    /// The default setting: switch apps left and right, show desktop down (Task View up stays Windows').
+    const DEFAULT: [Take; 4] = [Take::Switch, Take::None, Take::Switch, Take::Desktop];
+    const NONE: [Take; 4] = [Take::None; 4];
 
+    /// Three fingers 15 mm apart around (x, y) mm.
     fn three(x: f32, y: f32) -> [(f32, f32); 3] {
-        [(x - 0.1, y), (x, y + 0.02), (x + 0.1, y)]
+        [(x - 15.0, y), (x, y + 3.0), (x + 15.0, y)]
     }
 
-    fn swipe(t: &mut Tracker, to: (f32, f32), allow: Allow) -> Vec<Act> {
+    /// A swipe from (50, 30) mm by `to` mm in ten frames, then the fingers lifted.
+    fn swipe(t: &mut Tracker, to: (f32, f32), take: [Take; 4]) -> Vec<Act> {
         let mut out = vec![];
         for i in 0..=10 {
             let f = i as f32 / 10.0;
-            out.extend(t.frame(&three(0.5 + to.0 * f, 0.4 + to.1 * f), allow));
+            out.extend(t.frame(&three(50.0 + to.0 * f, 30.0 + to.1 * f), take));
         }
-        out.extend(t.frame(&[], allow));
+        out.extend(t.frame(&[], take));
         out
     }
 
     #[test]
     fn three_finger_swipe_down_shows_the_desktop_once() {
         let mut t = Tracker::default();
-        assert_eq!(swipe(&mut t, (0.0, 0.4), ALL), vec![Act::ShowDesktop]);
+        assert_eq!(swipe(&mut t, (0.0, 25.0), DEFAULT), vec![Act::ShowDesktop]);
         // and again on the next swipe (desktop::toggle brings the windows back)
-        assert_eq!(swipe(&mut t, (0.02, 0.3), ALL), vec![Act::ShowDesktop]);
+        assert_eq!(swipe(&mut t, (2.0, 20.0), DEFAULT), vec![Act::ShowDesktop]);
+        assert!(!t.busy());
     }
 
     #[test]
     fn up_short_and_still_do_nothing() {
         let mut t = Tracker::default();
-        assert!(swipe(&mut t, (0.0, -0.3), ALL).is_empty()); // Task View: Windows'
-        assert!(swipe(&mut t, (0.0, 0.05), ALL).is_empty()); // a three-finger tap barely moves
-        assert!(swipe(&mut t, (0.0, 0.0), ALL).is_empty());
+        assert!(swipe(&mut t, (0.0, -25.0), DEFAULT).is_empty()); // Task View: Windows'
+        assert!(swipe(&mut t, (0.0, 5.0), DEFAULT).is_empty()); // a three-finger tap barely moves
+        assert!(swipe(&mut t, (0.0, 0.0), DEFAULT).is_empty());
+    }
+
+    #[test]
+    fn direction_is_judged_in_millimetres() {
+        // 12 mm across and 11 mm down is sideways, whatever the pad's aspect ratio
+        let mut t = Tracker::default();
+        assert_eq!(swipe(&mut t, (12.0, 11.0), DEFAULT).first(), Some(&Act::Switch { back: false }));
+        assert_eq!(swipe(&mut t, (11.0, 12.0), DEFAULT), vec![Act::ShowDesktop]);
+    }
+
+    #[test]
+    fn a_direction_taken_for_the_desktop_anywhere_shows_it() {
+        let up_desktop = [Take::None, Take::Desktop, Take::None, Take::None];
+        let mut t = Tracker::default();
+        assert_eq!(swipe(&mut t, (0.0, -25.0), up_desktop), vec![Act::ShowDesktop]);
+        assert!(swipe(&mut t, (0.0, 25.0), up_desktop).is_empty());
+        assert!(swipe(&mut t, (30.0, 0.0), up_desktop).is_empty());
     }
 
     #[test]
     fn four_fingers_and_two_fingers_are_not_ours() {
         let mut t = Tracker::default();
-        let four = |y: f32| [(0.2, y), (0.4, y), (0.6, y), (0.8, y)];
+        let four = |y: f32| [(20.0, y), (40.0, y), (60.0, y), (80.0, y)];
         for i in 0..10 {
-            assert_eq!(t.frame(&four(0.3 + i as f32 * 0.05), ALL), None);
+            assert_eq!(t.frame(&four(20.0 + i as f32 * 4.0), DEFAULT), None);
         }
-        t.frame(&[], ALL);
+        t.frame(&[], DEFAULT);
         for i in 0..10 {
-            assert_eq!(t.frame(&[(0.4, 0.3 + i as f32 * 0.05), (0.6, 0.3 + i as f32 * 0.05)], ALL), None); // scrolling
+            let y = 20.0 + i as f32 * 4.0;
+            assert_eq!(t.frame(&[(40.0, y), (60.0, y)], DEFAULT), None); // scrolling
         }
     }
 
     #[test]
     fn a_fourth_finger_mid_gesture_hands_it_to_windows() {
         let mut t = Tracker::default();
-        t.frame(&three(0.5, 0.3), ALL);
-        t.frame(&[(0.1, 0.3), (0.3, 0.3), (0.5, 0.3), (0.7, 0.3)], ALL);
-        assert_eq!(t.frame(&three(0.5, 0.8), ALL), None);
+        t.frame(&three(50.0, 20.0), DEFAULT);
+        t.frame(&[(10.0, 20.0), (30.0, 20.0), (50.0, 20.0), (70.0, 20.0)], DEFAULT);
+        assert_eq!(t.frame(&three(50.0, 50.0), DEFAULT), None);
     }
 
     #[test]
     fn a_one_frame_blip_keeps_the_start_point() {
         let mut t = Tracker::default();
-        t.frame(&three(0.5, 0.3), ALL);
-        t.frame(&[(0.4, 0.35), (0.5, 0.35)], ALL);
-        assert_eq!(t.frame(&three(0.5, 0.5), ALL), Some(Act::ShowDesktop));
+        t.frame(&three(50.0, 20.0), DEFAULT);
+        t.frame(&[(40.0, 23.0), (50.0, 23.0)], DEFAULT);
+        assert_eq!(t.frame(&three(50.0, 35.0), DEFAULT), Some(Act::ShowDesktop));
     }
 
     #[test]
-    fn the_touchpad_setting_decides() {
-        assert!(Allow::from_slide_setting(None).desktop);
-        assert!(Allow::from_slide_setting(Some(1)).desktop);
-        assert!(Allow::from_slide_setting(Some(2)).desktop);
-        for off in [0, 3, 0xFFFF] {
-            assert!(!Allow::from_slide_setting(Some(off)).desktop);
-        }
-        assert!(Allow::from_slide_setting(None).switch);
-        assert!(Allow::from_slide_setting(Some(1)).switch);
-        for off in [0, 2, 3, 0xFFFF] {
-            assert!(!Allow::from_slide_setting(Some(off)).switch); // 2: left / right switch desktops, Windows does that
-        }
+    fn nothing_taken_nothing_done() {
         let mut t = Tracker::default();
-        assert!(swipe(&mut t, (0.0, 0.4), Allow::default()).is_empty());
-        assert!(swipe(&mut t, (0.4, 0.0), Allow::default()).is_empty());
+        assert!(swipe(&mut t, (0.0, 25.0), NONE).is_empty());
+        assert!(swipe(&mut t, (30.0, 0.0), NONE).is_empty());
     }
 
     #[test]
     fn a_sideways_swipe_opens_the_switcher_steps_and_switches_on_lift() {
         let mut t = Tracker::default();
-        // 0.35 to the right: opens past 0.12 (next window), then one more card past another 0.15
-        let acts = swipe(&mut t, (0.35, 0.0), ALL);
+        // 35 mm to the right: opens past 10 mm (next window), then one more card 15 mm on
+        let acts = swipe(&mut t, (35.0, 0.0), DEFAULT);
         assert_eq!(acts, vec![Act::Switch { back: false }, Act::Step { back: false }, Act::Commit]);
-        let acts = swipe(&mut t, (-0.15, 0.02), ALL);
+        let acts = swipe(&mut t, (-15.0, 2.0), DEFAULT);
         assert_eq!(acts, vec![Act::Switch { back: true }, Act::Commit]);
     }
 
     #[test]
     fn moving_back_while_switching_steps_back() {
         let mut t = Tracker::default();
-        t.frame(&three(0.5, 0.4), ALL);
-        assert_eq!(t.frame(&three(0.65, 0.4), ALL), Some(Act::Switch { back: false }));
-        assert_eq!(t.frame(&three(0.81, 0.4), ALL), Some(Act::Step { back: false }));
-        assert_eq!(t.frame(&three(0.74, 0.4), ALL), None);
-        assert_eq!(t.frame(&three(0.64, 0.4), ALL), Some(Act::Step { back: true }));
-        assert_eq!(t.frame(&[(0.6, 0.4)], ALL), None); // fingers lifting one by one
-        assert_eq!(t.frame(&[], ALL), Some(Act::Commit));
+        t.frame(&three(50.0, 30.0), DEFAULT);
+        assert_eq!(t.frame(&three(62.0, 30.0), DEFAULT), Some(Act::Switch { back: false }));
+        assert_eq!(t.frame(&three(78.0, 30.0), DEFAULT), Some(Act::Step { back: false }));
+        assert_eq!(t.frame(&three(70.0, 30.0), DEFAULT), None);
+        assert_eq!(t.frame(&three(61.0, 30.0), DEFAULT), Some(Act::Step { back: true }));
+        assert_eq!(t.frame(&[(60.0, 30.0)], DEFAULT), None); // fingers lifting one by one
+        assert!(t.busy());
+        assert_eq!(t.frame(&[], DEFAULT), Some(Act::Commit));
     }
 
     #[test]
     fn a_fourth_finger_while_switching_cancels() {
         let mut t = Tracker::default();
-        t.frame(&three(0.5, 0.4), ALL);
-        assert_eq!(t.frame(&three(0.7, 0.4), ALL), Some(Act::Switch { back: false }));
-        assert_eq!(t.frame(&[(0.1, 0.4), (0.3, 0.4), (0.5, 0.4), (0.7, 0.4)], ALL), Some(Act::Cancel));
-        assert_eq!(t.frame(&[], ALL), None);
+        t.frame(&three(50.0, 30.0), DEFAULT);
+        assert_eq!(t.frame(&three(65.0, 30.0), DEFAULT), Some(Act::Switch { back: false }));
+        assert_eq!(t.frame(&[(10.0, 30.0), (30.0, 30.0), (50.0, 30.0), (70.0, 30.0)], DEFAULT), Some(Act::Cancel));
+        assert_eq!(t.frame(&[], DEFAULT), None);
     }
 }

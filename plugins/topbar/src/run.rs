@@ -312,8 +312,7 @@ pub(crate) unsafe fn run_box() {
     if h.is_null() {
         return run_dialog();
     }
-    allow_fg(h); // the card must take the keyboard, or the typing goes to the window below
-    PostMessageW(h, WM_HOTKEY, 2, 0); // id 2: Run mode (1 is its Alt+Space)
+    show_launcher(h, LAUNCHER_RUN);
 }
 
 fn lock_pressed(held: &AtomicBool, down: bool) -> bool {
@@ -370,23 +369,20 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
             }
         }
         // A three-finger touchpad tap set to "Search" (the default) is injected by Windows as Win+Ctrl+Shift+F22. Our hook skips
-        // injected keys below, so it opened Windows' own search and shell flyout over the bar. With rust-search running, the tap
-        // opens our search card as Win+S does; the F22 is swallowed and an E8 stands in for it, so Win's release opens no Start.
-        if k.vkCode == VK_F22 as u32 && k.flags & LLKHF_INJECTED != 0 {
-            let held = |vk: u16| GetAsyncKeyState(vk as i32) < 0;
-            if touchpad_search_tap(held(VK_LWIN) || held(VK_RWIN), held(VK_CONTROL), held(VK_SHIFT), held(VK_MENU)) {
-                let h = FindWindowW(wide("rs_launcher").as_ptr(), null());
-                if !h.is_null() {
-                    if down0 {
-                        queue_mask(0);
-                        let mut pid = 0;
-                        GetWindowThreadProcessId(h, &mut pid);
-                        AllowSetForegroundWindow(pid);
-                        PostMessageW(h, WM_HOTKEY, 1, 0); // id 1: search mode, like Win+S
-                    }
-                    return 1;
+        // injected keys below, so it opened Windows' own search and shell flyout over the bar. It opens ours instead: the search
+        // card as Win+S does when rust-search runs, else our Start and its search. The F22 is swallowed and an E8 marks Win as
+        // used, so Win's release opens no Start of its own.
+        if k.vkCode == VK_F22 as u32 && k.flags & LLKHF_INJECTED != 0 && touchpad_search_tap(held_mods(k)) {
+            if down0 {
+                queue_mask(0);
+                let h = launcher_hwnd();
+                if h.is_null() {
+                    PostMessageW(BAR.load(Relaxed) as HWND, WIN_START, 0, 0);
+                } else {
+                    show_launcher(h, LAUNCHER_SEARCH);
                 }
             }
+            return 1;
         }
         // Ignore our own SendInput capability probe so it never clears WIN_ALONE.
         if k.vkCode == 0xE8 && k.dwExtraInfo == PROBE_TAG {
@@ -478,10 +474,7 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                 return 1;
             }
             // the shortcuts are the configurable ones (rust-shortcuts); only the lock-free cached table is read here
-            let cur = (if held(VK_MENU) || k.flags & LLKHF_ALTDOWN != 0 { sc::MOD_ALT } else { 0 })
-                | (if held(VK_CONTROL) { sc::MOD_CONTROL } else { 0 })
-                | (if held(VK_SHIFT) { sc::MOD_SHIFT } else { 0 })
-                | (if held_win() { sc::MOD_WIN } else { 0 });
+            let cur = held_mods(k);
             let is = |a: Action| sc::cached(a).matches(cur, k.vkCode);
             // a key between Win/Alt down and up: no Start menu or window menu bar on release
             let eat_win = || {
@@ -627,8 +620,7 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                 if !h.is_null() {
                     if down0 {
                         eat_win();
-                        allow_fg(h);
-                        PostMessageW(h, WM_HOTKEY, 1, 0); // id 1: search mode, like Win+S
+                        show_launcher(h, LAUNCHER_SEARCH);
                     }
                     return 1;
                 }
@@ -787,9 +779,18 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
     CallNextHookEx(null_mut(), n, w, l)
 }
 
+/// The modifiers held as the key `k` comes, as `sc::MOD_*` bits (Alt also from the key's own flag, set before Alt's state is).
+unsafe fn held_mods(k: &KBDLLHOOKSTRUCT) -> u32 {
+    let held = |vk: u16| GetAsyncKeyState(vk as i32) < 0;
+    (if held(VK_MENU) || k.flags & LLKHF_ALTDOWN != 0 { sc::MOD_ALT } else { 0 })
+        | (if held(VK_CONTROL) { sc::MOD_CONTROL } else { 0 })
+        | (if held(VK_SHIFT) { sc::MOD_SHIFT } else { 0 })
+        | (if held(VK_LWIN) || held(VK_RWIN) || WIN_DOWN.load(Relaxed) != 0 { sc::MOD_WIN } else { 0 })
+}
+
 /// The modifiers Windows holds around the F22 it injects for a three-finger tap set to "Search": exactly Win+Ctrl+Shift.
-fn touchpad_search_tap(win: bool, ctrl: bool, shift: bool, alt: bool) -> bool {
-    win && ctrl && shift && !alt
+fn touchpad_search_tap(mods: u32) -> bool {
+    mods == sc::MOD_WIN | sc::MOD_CONTROL | sc::MOD_SHIFT
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -862,11 +863,12 @@ mod tests {
 
     #[test]
     fn touchpad_search_tap_is_win_ctrl_shift_only() {
-        assert!(touchpad_search_tap(true, true, true, false));
-        assert!(!touchpad_search_tap(true, true, true, true));
-        assert!(!touchpad_search_tap(false, true, true, false));
-        assert!(!touchpad_search_tap(true, false, true, false));
-        assert!(!touchpad_search_tap(true, true, false, false));
+        use super::sc::{MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN};
+        assert!(touchpad_search_tap(MOD_WIN | MOD_CONTROL | MOD_SHIFT));
+        assert!(!touchpad_search_tap(MOD_WIN | MOD_CONTROL | MOD_SHIFT | MOD_ALT));
+        assert!(!touchpad_search_tap(MOD_CONTROL | MOD_SHIFT));
+        assert!(!touchpad_search_tap(MOD_WIN | MOD_SHIFT));
+        assert!(!touchpad_search_tap(MOD_WIN | MOD_CONTROL));
     }
 
     #[test]
