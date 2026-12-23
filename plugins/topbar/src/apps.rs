@@ -315,12 +315,23 @@ pub(super) unsafe fn item_icon(path: &str, px: i32) -> HICON {
 
 /// Recreate cached app icons after the size changes so they remain crisp.
 pub(super) unsafe fn reload_icons() {
+    // Shell icon resolution can pump COM messages. Keep the old icons alive until all calls have returned.
+    let keys: Vec<_> = PINS.with_borrow(|pins| pins.iter().map(|p| (p.lnk.clone(), p.target.clone())).collect());
+    let loaded: Vec<_> = keys.into_iter().map(|(lnk, target)| {
+        let icon = lnk_icon(&lnk, &target);
+        (lnk, target, icon)
+    }).collect();
     mac::forget_icons();
+    icon_contrast::clear_cache();
     PINS.with_borrow_mut(|pins| {
-        for pin in pins.iter_mut() {
-            let icon = lnk_icon(&pin.lnk, &pin.target);
-            if !pin.icon.is_null() { DestroyIcon(pin.icon); }
-            pin.icon = icon;
+        for (lnk, target, icon) in loaded {
+            if icon.is_null() { continue; }
+            if let Some(pin) = pins.iter_mut().find(|p| p.lnk == lnk && p.target == target) {
+                if !pin.icon.is_null() { DestroyIcon(pin.icon); }
+                pin.icon = icon;
+            } else {
+                DestroyIcon(icon);
+            }
         }
     });
     EXE_ICONS.with_borrow_mut(|icons| {
