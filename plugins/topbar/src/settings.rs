@@ -4,6 +4,8 @@
 use super::*;
 use std::rc::Rc;
 
+mod snapshot;
+
 const CLASS: &str = "WinRustBarSettings"; // fg_covers() never takes it for a fullscreen app
 const SIDE_W: i32 = 220; // the section list, logical px
 const NAV_TOP: i32 = 12;
@@ -1389,6 +1391,7 @@ unsafe fn rows(s: usize) -> Vec<Row> {
             },
         ],
     };
+    if s == 8 { v.splice(..0, snapshot::rows()); }
     if bar_settings_locked() && s != 7 {
         v.insert(0, Row::new(t!("Настройки панели заблокированы политикой (NoSetTaskbar)", "Bar settings are locked by policy (NoSetTaskbar)", ja: "ポリシー (NoSetTaskbar) によりバー設定はロックされています", pt: "Configurações da barra bloqueadas pela política (NoSetTaskbar)", zh: "任务栏设置已被策略 (NoSetTaskbar) 锁定", tw: "工作列設定已由原則 (NoSetTaskbar) 鎖定", uk: "Налаштування панелі заблоковано політикою (NoSetTaskbar)"), Kind::Note, |_| {}));
     }
