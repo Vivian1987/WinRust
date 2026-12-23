@@ -141,7 +141,7 @@ impl Lang {
             Lang::Pt => "Português",
             Lang::Zh => "简体中文",
             Lang::Cs => "Čeština",
-            Lang::ZhTw => "繁體中文",
+            Lang::ZhTw => "繁體中文（台灣）",
             Lang::Tr => "Türkçe",
             Lang::Fr => "Français",
             Lang::De => "Deutsch",

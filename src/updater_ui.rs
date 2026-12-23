@@ -162,7 +162,7 @@ fn restart_banner(count: usize) -> String {
             de: "1 laufende App muss neu gestartet werden, um das Update anzuwenden. Unten auswählen oder „Alle neu starten“ klicken.",
             fr: "1 application en cours doit redémarrer pour appliquer la mise à jour. Sélectionnez-la ci-dessous ou cliquez sur Tout redémarrer.",
             tr: "Güncellemeyi uygulamak için çalışan 1 uygulamanın yeniden başlatılması gerekiyor. Aşağıdan seçin veya Tümünü yeniden başlat’a tıklayın.",
-            tw: "有 1 個執行中的應用程式需要重新啟動以套用更新。請在下方勾選或點選「全部重新啟動」。",
+            tw: "有 1 個正在執行的應用程式需要重新啟動才能套用更新。請在下方勾選，或按一下「全部重新啟動」。",
             ko: "업데이트를 적용하려면 실행 중인 앱 1개를 다시 시작해야 합니다. 아래에서 선택하거나 ‘모두 다시 시작’을 클릭하세요.", uk: "1 запущену програму потрібно перезапустити, щоб застосувати оновлення. Виберіть її нижче або натисніть «Перезапустити всі»."
         ).into()
     } else {
@@ -176,7 +176,7 @@ fn restart_banner(count: usize) -> String {
             de: "{count} laufende Apps müssen neu gestartet werden, um das Update anzuwenden. Unten auswählen oder „Alle neu starten“ klicken.",
             fr: "{count} applications en cours doivent redémarrer pour appliquer la mise à jour. Sélectionnez-les ci-dessous ou cliquez sur Tout redémarrer.",
             tr: "Güncellemeyi uygulamak için çalışan {count} uygulamanın yeniden başlatılması gerekiyor. Aşağıdan seçin veya Tümünü yeniden başlat’a tıklayın.",
-            tw: "有 {count} 個執行中的應用程式需要重新啟動以套用更新。請在下方勾選或點選「全部重新啟動」。",
+            tw: "有 {count} 個正在執行的應用程式需要重新啟動才能套用更新。請在下方勾選，或按一下「全部重新啟動」。",
             ko: "업데이트를 적용하려면 실행 중인 앱 {count}개를 다시 시작해야 합니다. 아래에서 선택하거나 ‘모두 다시 시작’을 클릭하세요.", uk: "Потрібно перезапустити програм: {count}, щоб застосувати оновлення. Виберіть нижче або натисніть «Перезапустити всі»."
         )
     }
@@ -870,7 +870,7 @@ pub(crate) fn run(#[cfg_attr(not(debug_assertions), allow(unused_variables))] de
     } else if let Some(v) = &latest {
         (latest.clone(), tf!("Доступно обновление: {v}", "Update available: {v}", ja: "利用可能な更新: {v}", pt: "Atualização disponível: {v}", zh: "有可用更新：{v}", es: "Actualización disponible: {v}", de: "Update verfügbar: {v}", fr: "Mise à jour disponible : {v}", tr: "Güncelleme mevcut: {v}", tw: "有可用更新：{v}", ko: "업데이트 가능: {v}", uk: "Доступне оновлення: {v}"))
     } else {
-        (latest, t!("Нажмите «Проверить», чтобы найти обновления", "Click Check to look for updates", ja: "「確認」をクリックして更新を探します", pt: "Clique em Verificar para buscar atualizações", zh: "点击「检查更新」查找更新", es: "Haz clic en Comprobar para buscar actualizaciones", de: "Auf „Prüfen“ klicken, um nach Updates zu suchen", fr: "Cliquez sur Vérifier pour rechercher des mises à jour", tr: "Güncellemeleri aramak için Denetle’ye tıklayın", tw: "點選「檢查更新」尋找更新", ko: "‘확인’을 클릭하여 업데이트 찾기", uk: "Натисніть «Перевірити», щоб знайти оновлення").into())
+        (latest, t!("Нажмите «Проверить», чтобы найти обновления", "Click Check to look for updates", ja: "「確認」をクリックして更新を探します", pt: "Clique em Verificar para buscar atualizações", zh: "点击「检查更新」查找更新", es: "Haz clic en Comprobar para buscar actualizaciones", de: "Auf „Prüfen“ klicken, um nach Updates zu suchen", fr: "Cliquez sur Vérifier pour rechercher des mises à jour", tr: "Güncellemeleri aramak için Denetle’ye tıklayın", tw: "按一下「檢查更新」以尋找更新", ko: "‘확인’을 클릭하여 업데이트 찾기", uk: "Натисніть «Перевірити», щоб знайти оновлення").into())
     };
     let st = Arc::new(Mutex::new(State {
         #[cfg(debug_assertions)]

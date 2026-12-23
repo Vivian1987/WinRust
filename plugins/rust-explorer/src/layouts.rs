@@ -11,7 +11,7 @@ const UNDO: i32 = 91;
 const MAX: u64 = 8 * 1024 * 1024;
 type Points = HashMap<String, (i32, i32)>;
 
-fn bad() -> io::Error { io::Error::new(io::ErrorKind::InvalidData, t!("Неверное расположение значков", "Invalid icon layout", ja: "アイコンの配置データが無効です", pt: "Dados de disposição dos ícones inválidos", zh: "图标布局数据无效", cs: "Neplatná data rozložení ikon", es: "Datos de distribución de iconos no válidos", de: "Ungültige Daten für die Symbolanordnung", fr: "Données de disposition des icônes invalides", tr: "Simge düzeni verileri geçersiz", tw: "圖示配置資料無效", ko: "아이콘 배치 데이터가 잘못되었습니다", uk: "Некоректне розташування значків")) }
+fn bad() -> io::Error { io::Error::new(io::ErrorKind::InvalidData, t!("Неверное расположение значков", "Invalid icon layout", ja: "アイコンの配置データが無効です", pt: "Dados de disposição dos ícones inválidos", zh: "图标布局数据无效", cs: "Neplatná data rozložení ikon", es: "Datos de distribución de iconos no válidos", de: "Ungültige Daten für die Symbolanordnung", fr: "Données de disposition des icônes invalides", tr: "Simge düzeni verileri geçersiz", tw: "圖示版面配置資料無效", ko: "아이콘 배치 데이터가 잘못되었습니다", uk: "Некоректне розташування значків")) }
 
 // Unlike the legacy reader, reject partial lines and ambiguous or stacked positions.
 fn validate(text: &str) -> io::Result<((i32, i32), Points)> {
@@ -209,7 +209,7 @@ impl Store {
 }
 
 fn report(h: HWND, error: io::Error) {
-    warn(h, &format!("{}\n{error}", t!("Не удалось сохранить или восстановить расположение значков.", "Could not save or restore the icon layout.", tw: "無法儲存或還原圖示配置。", zh: "无法保存或恢复图标布局。", uk: "Не вдалося зберегти або відновити розташування значків.")));
+    warn(h, &format!("{}\n{error}", t!("Не удалось сохранить или восстановить расположение значков.", "Could not save or restore the icon layout.", tw: "無法儲存或還原圖示版面配置。", zh: "无法保存或恢复图标布局。", uk: "Не вдалося зберегти або відновити розташування значків.")));
 }
 
 pub fn on_first_fill(list: HWND) {
@@ -238,7 +238,7 @@ pub fn persist(list: HWND, text: &str) {
 pub fn apply_snapshot(text: &str) -> Result<(), String> {
     let list = ST.with_borrow(|st| st.list);
     Store::local().and_then(|s| s.persist(text))
-        .map_err(|e| format!("{}\n{e}", t!("Не удалось сохранить или восстановить расположение значков.", "Could not save or restore the icon layout.", tw: "無法儲存或還原圖示配置。", zh: "无法保存或恢复图标布局。", uk: "Не вдалося зберегти або відновити розташування значків.")))?;
+        .map_err(|e| format!("{}\n{e}", t!("Не удалось сохранить или восстановить расположение значков.", "Could not save or restore the icon layout.", tw: "無法儲存或還原圖示版面配置。", zh: "无法保存或恢复图标布局。", uk: "Не вдалося зберегти або відновити розташування значків.")))?;
     if !list.is_null() { desk::relayout(list); }
     Ok(())
 }
@@ -255,13 +255,13 @@ impl Menu {
     pub unsafe fn append(&mut self, parent: HMENU, store: io::Result<Store>) {
         unsafe {
             let m = CreatePopupMenu();
-            menu::item(m, SAVE as usize, "\u{E74E}", t!("Сохранить расположение", "Save layout", tw: "儲存配置", zh: "保存当前布局", uk: "Зберегти розташування"), false);
+            menu::item(m, SAVE as usize, "\u{E74E}", t!("Сохранить расположение", "Save layout", tw: "儲存版面配置", zh: "保存当前布局", uk: "Зберегти розташування"), false);
             let mut failed = true;
             if let Ok(s) = store {
                 self.undo = read(&s.undo()).ok().flatten().and_then(|v| CopyPoint::decode(&v).ok());
                 if let (Ok(manual), Ok(auto)) = (s.saved(), s.history()) {
                     failed = false;
-                    for (title, items) in [(t!("Восстановить сохранённое", "Restore saved layout", tw: "還原已儲存的配置", zh: "恢复已保存的布局", uk: "Відновити збережене"), manual),
+                    for (title, items) in [(t!("Восстановить сохранённое", "Restore saved layout", tw: "還原已儲存的版面配置", zh: "恢复已保存的布局", uk: "Відновити збережене"), manual),
                                            (t!("Восстановить автоматическую копию", "Restore automatic backup", tw: "還原自動備份", zh: "恢复自动备份", uk: "Відновити автоматичну копію"), auto)] {
                         if items.is_empty() { menu::item_off(m, 0, "\u{E8B5}", title); continue; }
                         let sub = CreatePopupMenu();
@@ -278,7 +278,7 @@ impl Menu {
             let title = t!("Отменить восстановление", "Undo restore", tw: "復原還原動作", zh: "撤销恢复", uk: "Скасувати відновлення");
             if self.undo.is_some() { menu::item(m, UNDO as usize, "\u{E7A7}", title, false); }
             else { menu::item_off(m, UNDO as usize, "\u{E7A7}", title); }
-            menu::submenu(parent, "\u{E8A9}", t!("Расположение значков", "Icon layout", tw: "圖示配置", zh: "图标布局", uk: "Розташування значків"), m);
+            menu::submenu(parent, "\u{E8A9}", t!("Расположение значков", "Icon layout", tw: "圖示版面配置", zh: "图标布局", uk: "Розташування значків"), m);
         }
     }
 
@@ -298,7 +298,7 @@ impl Menu {
         match result {
             Err(e) => report(h, e),
             Ok(()) if id == SAVE => unsafe {
-                MessageBoxW(h, w(t!("Расположение значков сохранено.", "Icon layout saved.", tw: "已儲存圖示配置。", zh: "图标布局已保存。", uk: "Розташування значків збережено.")).as_ptr(),
+                MessageBoxW(h, w(t!("Расположение значков сохранено.", "Icon layout saved.", tw: "已儲存圖示版面配置。", zh: "图标布局已保存。", uk: "Розташування значків збережено.")).as_ptr(),
                     w("WinRust Explorer").as_ptr(), MB_OK | MB_ICONINFORMATION);
             },
             Ok(()) => {

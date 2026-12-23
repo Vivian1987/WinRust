@@ -271,7 +271,7 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
         };
         let rr_btn = pr(reset_scope_rect(cw_log));
         text(mem, f_title, htitle, RECT { left: head_l, top: p(10), right: rr_btn.left - p(12), bottom: p(40) }, t.fg, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-        let sub = tf!("{} действий · кликните строку, чтобы задать клавишу", "{} shortcuts · click a row to bind a key", ja: "{} 件のショートカット · 行をクリックして設定", pt: "{} atalhos · clique em uma linha para definir", zh: "{} 项快捷键 · 点击行即可录制按键", tw: "{} 個快速鍵 · 點一下項目即可錄製按鍵", uk: "{} дій · натисніть рядок, щоб призначити клавішу", act_count);
+        let sub = tf!("{} действий · кликните строку, чтобы задать клавишу", "{} shortcuts · click a row to bind a key", ja: "{} 件のショートカット · 行をクリックして設定", pt: "{} atalhos · clique em uma linha para definir", zh: "{} 项快捷键 · 点击行即可录制按键", tw: "{} 個快速鍵 · 按一下項目即可錄製按鍵", uk: "{} дій · натисніть рядок, щоб призначити клавішу", act_count);
         text(mem, f_sm, &sub, RECT { left: head_l, top: p(40), right: rr_btn.left - p(12), bottom: p(58) }, t.dim, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
         let rfill = if a.armed_reset { t.bad } else if a.hover == Some(Hit::ResetScope) { t.hover } else { t.card };
