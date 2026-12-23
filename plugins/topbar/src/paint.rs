@@ -126,7 +126,10 @@ pub(super) unsafe fn icon_of(h: HWND) -> HICON {
     for which in [1usize, 2, 0] {
         // ICON_BIG, ICON_SMALL2, ICON_SMALL
         let mut r = 0usize;
-        SendMessageTimeoutW(h, WM_GETICON, which, 0, SMTO_ABORTIFHUNG, 40, &mut r);
+        // Do not retry two more variants on a window that already failed to respond.
+        if SendMessageTimeoutW(h, WM_GETICON, which, 0, SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT, 40, &mut r) == 0 {
+            break;
+        }
         if r != 0 {
             return r as HICON;
         }
