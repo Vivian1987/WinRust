@@ -241,8 +241,11 @@ pub(super) fn in_the_way(class: &str, zoomed: bool, win: [i32; 4], bar: [i32; 4]
 /// Smart auto-hide: the foreground window on the bar's monitor is maximized or reaches under the bar (#458).
 pub(crate) unsafe fn front_covers(bar_wnd: HWND, bar: [i32; 4]) -> bool {
     let fg = GetForegroundWindow();
+    // The main bar slides off screen and can cross onto an adjacent display. Secondary
+    // bars hide in place, so their HWND still identifies the monitor they belong to.
+    let monitor = if bar_wnd == BAR.load(Relaxed) as HWND { crate::barmon::hmon() } else { MonitorFromWindow(bar_wnd, MONITOR_DEFAULTTONEAREST) };
     if fg.is_null() || fg == bar_wnd || IsIconic(fg) != 0 || IsWindowVisible(fg) == 0
-        || MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST) != crate::barmon::hmon() {
+        || MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST) != monitor {
         return false;
     }
     let mut cls = [0u16; 64];
@@ -341,7 +344,7 @@ pub(super) unsafe fn fs_update(hwnd: HWND) {
         } else {
             // coming back: re-assert the appbar strip and the work area at once. A fullscreen app can leave the
             // work area reset on the way out (#601), and Explorer's answer to our last correction is then the
-            // only word — with the drift gate quiet, maximized windows sat under the bar for up to a minute
+            // only word â€” with the drift gate quiet, maximized windows sat under the bar for up to a minute
             // (the "windows under the taskbar after a fullscreen video" report). One place() now, and the gate
             // is fresh for whatever Explorer answers with.
             reset_drift_gate();
