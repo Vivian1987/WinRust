@@ -1003,6 +1003,7 @@ unsafe extern "system" fn desk_list_sub(h: HWND, m: u32, wp: WPARAM, lp: LPARAM,
         WM_DESK_RENDER => { STATE.with_borrow_mut(|s| s.pending = false); render_core(h, None, None); return 0; }
         WM_SIZE => { let r = DefSubclassProc(h, m, wp, lp); mark_surface_dirty(); render_core(h, None, None); return r; }
         WM_LBUTTONDOWN => {
+            crate::fences::clear_selections(); // clicking the desktop or one of its icons cancels fence highlights
             let hit = hit_item(h, pt);
             if hit < 0 {
                 SetFocus(h); SetCapture(h);
@@ -1038,6 +1039,7 @@ unsafe extern "system" fn desk_list_sub(h: HWND, m: u32, wp: WPARAM, lp: LPARAM,
             return r;
         }
         WM_RBUTTONDOWN => {
+            crate::fences::clear_selections();
             let hit = hit_item(h, pt);
             let r = DefSubclassProc(h, m, wp, if hit >= 0 { remap_tile_lp(h, lp, hit) } else { lp });
             request_render(h);

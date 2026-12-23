@@ -19,6 +19,9 @@ const ROW: i32 = 22; // a list row, DIP
 const TITLE_INSET: i32 = 6; // the gap before the first tab and after the last title control, DIP
 const TAB_GAP: i32 = 2; // the gap between title controls, DIP
 const PLUS_W: i32 = 22; // the "+" button width, DIP
+/// Extra blank title-bar width after the "+" at the minimum fence width, equal to one "+" button. It is not a
+/// control: it is grabbable move space so a fence packed with tabs can still be dragged without hitting a tab or "+".
+const PLUS_TRAILING_GAP: i32 = PLUS_W;
 const RENAME_PAD: i32 = 10; // horizontal text inset in the inline sheet-name box, DIP
 const RENAME_RADIUS: i32 = 8; // corner radius of the inline sheet-name box, DIP
 const MAX_SHEETS: usize = 32; // a sane cap per fence, like the pins'
@@ -50,12 +53,40 @@ impl Sheet {
     fn px(&self) -> i32 { crate::desk_metrics::desktop_metrics(self.scale).0 }
 }
 
+/// Multi-selection of the active sheet's items (runtime only). `items` is sorted and unique; `anchor` remembers the
+/// item a Shift-click range extends from. Empty means no highlight at all.
+#[derive(Default, Debug)]
+struct Selection {
+    items: Vec<usize>,
+    anchor: Option<usize>,
+}
+
+impl Selection {
+    fn clear(&mut self) { self.items.clear(); self.anchor = None; }
+    fn contains(&self, k: usize) -> bool { self.items.contains(&k) }
+    fn select_only(&mut self, k: usize) { self.items.clear(); self.items.push(k); self.anchor = Some(k); }
+    fn toggle(&mut self, k: usize) {
+        if let Some(p) = self.items.iter().position(|&v| v == k) { self.items.remove(p); } else { self.items.push(k); self.items.sort_unstable(); }
+        self.anchor = Some(k);
+    }
+    fn extend_to(&mut self, k: usize) {
+        let anchor = self.anchor.unwrap_or(k);
+        self.items = (anchor.min(k)..=anchor.max(k)).collect();
+        self.anchor = Some(anchor);
+    }
+    fn select_all(&mut self, n: usize) { self.items = (0..n).collect(); self.anchor = (n > 0).then_some(0); }
+    fn retain(&mut self, n: usize) {
+        self.items.retain(|&k| k < n);
+        if self.anchor.is_some_and(|a| a >= n) { self.anchor = None; }
+    }
+}
+
 struct Fence {
     sheets: Vec<Sheet>,
     active: usize,
     x: i32, y: i32, w: i32, h: i32, // the place in the desktop window's client coordinates
     hwnd: std::cell::Cell<isize>,
-    sel: std::cell::Cell<usize>, // the selected item of the active sheet, runtime only
+    sel: std::cell::RefCell<Selection>, // selected items of the active sheet, runtime only
 }
 
 static FENCES: Mutex<Vec<Fence>> = Mutex::new(Vec::new());
@@ -141,6 +172,19 @@ struct SheetDrag {
 }
 static SHEET_DRAG: Mutex<Option<SheetDrag>> = Mutex::new(None);
 
+/// A left press on a selected item of an items sheet. It stays a click until the pointer passes the drag threshold;
+/// then the whole selection can be dragged off all fences and dropped on the bare desktop to release its membership.
+#[derive(Clone, Copy, Debug)]
+struct ItemDrag {
+    fence: usize,
+    item: usize,
+    start_x: i32,
+    start_y: i32,
+    dragging: bool,
+    collapse_on_up: bool, // plain click on one item of a multi-selection collapses to that item if no drag starts
+}
+static ITEM_DRAG: Mutex<Option<ItemDrag>> = Mutex::new(None);
+
 /// What `move_sheet` changed: the destination's final index, the moved sheet's new active slot there, and the window
 /// handle of a source fence that became empty and must be destroyed outside the state lock.
 #[derive(Debug, PartialEq)]
@@ -191,7 +235,7 @@ fn load_text(s: &str) -> Vec<Fence> {
         match f[0] {
             "fence" if f.len() == 5 => {
                 let n = |i: usize| f[i].parse::<i32>().unwrap_or(0);
-                out.push((Fence { sheets: vec![], active: 0, x: n(1), y: n(2), w: n(3), h: n(4).max(sc(80)), hwnd: std::cell::Cell::new(0), sel: std::cell::Cell::new(0) }, None));
+                out.push((Fence { sheets: vec![], active: 0, x: n(1), y: n(2), w: n(3), h: n(4).max(sc(80)), hwnd: std::cell::Cell::new(0), sel: std::cell::RefCell::new(Selection::default()) }, None));
             }
             "active" if f.len() == 2 => {
                 let Some((_, saved)) = out.last_mut() else { continue };
@@ -239,6 +283,140 @@ pub(super) fn fenced_names() -> std::collections::HashSet<String> {
     FENCES.lock().map(|f| f.iter().flat_map(|f| f.sheets.iter().filter_map(|s| s.dir().is_none().then_some(&s.items)).flatten().cloned()).collect()).unwrap_or_default()
 }
 
+// ---------- item selection ----------
+
+fn invalidate_hwnds(hwnds: &[isize]) {
+    for &hw in hwnds { if hw != 0 { unsafe { InvalidateRect(hw as *mut _, ptr::null(), 0); } } }
+}
+
+/// Clears the icon selection in every fence. Called when the user clicks fence chrome/background or anywhere on the
+/// desktop, so highlights never linger after focus moves away. Safe to call from non-fence windows (desk_alpha.rs).
+pub(crate) fn clear_selections() {
+    let mut changed = vec![];
+    if let Ok(mut fences) = FENCES.lock() {
+        for f in fences.iter_mut() {
+            let mut sel = f.sel.borrow_mut();
+            if !sel.items.is_empty() || sel.anchor.is_some() {
+                sel.clear();
+                changed.push(f.hwnd.get());
+            }
+        }
+    }
+    invalidate_hwnds(&changed);
+}
+
+fn selection_indices(i: usize) -> Vec<usize> {
+    FENCES.lock().ok().and_then(|f| f.get(i).map(|f| f.sel.borrow().items.clone())).unwrap_or_default()
+}
+
+/// Applies a left press on item `k`: plain click selects one, Ctrl toggles, Shift selects the range from the anchor.
+/// Selecting in this fence clears highlights in every other fence. Returns the pending drag state only for an items
+/// sheet where a drag may release membership; folder mirrors can select/open/copy but their files are not held.
+fn press_item(i: usize, k: usize, ctrl: bool, shift: bool) -> Option<ItemDrag> {
+    let mut changed = vec![];
+    let mut pending = None;
+    if let Ok(mut fences) = FENCES.lock() {
+        for (j, f) in fences.iter_mut().enumerate() {
+            if j == i { continue; }
+            let mut sel = f.sel.borrow_mut();
+            if !sel.items.is_empty() { sel.clear(); changed.push(f.hwnd.get()); }
+        }
+        if let Some(f) = fences.get_mut(i) {
+            let n = f.sheets.get(f.active).map(|s| s.items.len()).unwrap_or(0);
+            let items_sheet = f.sheets.get(f.active).is_some_and(|s| s.dir().is_none());
+            let mut collapse = false;
+            let mut can_drag = false;
+            {
+                let mut sel = f.sel.borrow_mut();
+                sel.retain(n);
+                if k >= n {
+                    sel.clear();
+                } else if shift {
+                    sel.extend_to(k);
+                    can_drag = items_sheet && sel.contains(k);
+                } else if ctrl {
+                    sel.toggle(k);
+                    can_drag = items_sheet && sel.contains(k);
+                } else if sel.contains(k) {
+                    // keep a multi-selection intact at mouse-down so the whole selection can be dragged; an ordinary
+                    // click without a drag collapses it on mouse-up
+                    if items_sheet { collapse = sel.items.len() > 1; can_drag = true; } else { sel.select_only(k); }
+                } else {
+                    sel.select_only(k);
+                    can_drag = items_sheet;
+                }
+            }
+            changed.push(f.hwnd.get());
+            if can_drag {
+                pending = Some(ItemDrag { fence: i, item: k, start_x: 0, start_y: 0, dragging: false, collapse_on_up: collapse });
+            }
+        }
+    }
+    invalidate_hwnds(&changed);
+    pending
+}
+
+/// Ctrl+A: select every item of this fence's active sheet and clear selections in other fences.
+fn select_all_items(i: usize) {
+    let mut changed = vec![];
+    if let Ok(mut fences) = FENCES.lock() {
+        for (j, f) in fences.iter_mut().enumerate() {
+            let mut sel = f.sel.borrow_mut();
+            if j == i { sel.select_all(f.sheets.get(f.active).map(|s| s.items.len()).unwrap_or(0)); }
+            else if !sel.items.is_empty() { sel.clear(); }
+            if !sel.items.is_empty() || j == i { changed.push(f.hwnd.get()); }
+        }
+    }
+    invalidate_hwnds(&changed);
+}
+
+/// Opens each selected item, in display order. Used by Enter and by the Open entry of the multi-selection menu.
+fn open_items(h: HWND, i: usize, indices: &[usize]) {
+    let targets: Vec<(PathBuf, bool)> = FENCES.lock().ok().and_then(|f| {
+        let f = f.get(i)?;
+        let s = f.sheets.get(f.active)?;
+        Some(indices.iter().filter_map(|&k| {
+            let name = s.items.get(k)?;
+            let path = item_path(s, name);
+            let is_dir = path.is_dir();
+            Some((path, is_dir))
+        }).collect())
+    }).unwrap_or_default();
+    for (path, is_dir) in targets { unsafe { activate(h, path, is_dir); } }
+}
+
+/// Pure: removes each selected index once from an items list, in descending order so earlier indices stay valid.
+fn release_names(items: &mut Vec<String>, indices: &[usize]) -> usize {
+    let mut wanted = indices.to_vec();
+    wanted.sort_unstable();
+    wanted.dedup();
+    let mut removed = 0usize;
+    for k in wanted.into_iter().rev() {
+        if k < items.len() { items.remove(k); removed += 1; }
+    }
+    removed
+}
+
+/// Releases selected names from the active items sheet. Their files never left the desktop folder, so removing the
+/// names from the fence makes the icons reappear on the desktop. Folder mirrors are left untouched.
+fn release_items(h: HWND, i: usize, indices: &[usize]) -> bool {
+    let mut removed = 0usize;
+    if let Ok(mut fences) = FENCES.lock() {
+        if let Some(f) = fences.get_mut(i) {
+            let active = f.active;
+            if let Some(s) = f.sheets.get_mut(active).filter(|s| s.dir().is_none()) {
+                removed = release_names(&mut s.items, indices);
+            }
+            if removed > 0 { f.sel.borrow_mut().clear(); }
+        }
+    }
+    if removed > 0 {
+        save();
+        unsafe { InvalidateRect(h, ptr::null(), 0); reload_desktop(h); }
+    }
+    removed > 0
+}
+
 // ---------- showing ----------
 
 /// Called once the desktop window exists: shows the saved fences (and reads their file the first time).
@@ -260,7 +438,7 @@ pub(super) fn create(h: HWND, at: Option<Option<POINT>>) {
     unsafe { ScreenToClient(h, &mut pt) };
     let (fw, fh) = (sc(320), sc(260));
     let title = t!("收纳格", "Fence", ja: "収納", pt: "Cerca", zh: "收纳格", es: "Valla", de: "Fence", fr: "Fence", tr: "Çit", tw: "收納格", ko: "펜스").to_string();
-    let fence = Fence { sheets: vec![Sheet::new(&format!("{title} {}", n + 1))], active: 0, x: pt.x, y: pt.y, w: fw, h: fh, hwnd: std::cell::Cell::new(0), sel: std::cell::Cell::new(0) };
+    let fence = Fence { sheets: vec![Sheet::new(&format!("{title} {}", n + 1))], active: 0, x: pt.x, y: pt.y, w: fw, h: fh, hwnd: std::cell::Cell::new(0), sel: std::cell::RefCell::new(Selection::default()) };
     if let Ok(mut f) = FENCES.lock() { f.push(fence); }
     let i = FENCES.lock().map(|f| f.len() - 1).unwrap_or(0);
     show(h, i);
@@ -347,10 +525,11 @@ fn plus_left(sheets: usize) -> i32 {
     sc(TITLE_INSET) + (0..sheets).map(|k| tab_width(k) + sc(TAB_GAP)).sum::<i32>()
 }
 
-/// The narrowest fence that still shows every tab and the "+" button. The right inset is at least one grip wide,
-/// so the "+" never falls into the right-edge resize zone when the fence is at its minimum width.
+/// The narrowest fence that shows every tab and the "+" button plus a blank drag handle after "+", one more "+"-width
+/// of title bar. The right inset is at least one grip wide, so neither "+" nor the trailing move space falls into the
+/// right-edge resize zone when the fence is at its minimum width.
 fn min_fence_width(sheets: usize) -> i32 {
-    plus_left(sheets) + sc(PLUS_W) + sc(EDGE).max(6).max(sc(TITLE_INSET))
+    plus_left(sheets) + sc(PLUS_W) + sc(PLUS_TRAILING_GAP) + sc(EDGE).max(6).max(sc(TITLE_INSET))
 }
 
 /// The non-client code for a borderless fence: each side resizes only along its own axis, only a corner is diagonal,
@@ -423,7 +602,7 @@ fn move_sheet(fences: &mut Vec<Fence>, src_f: usize, src_s: usize, dst_f: usize,
         let f = &mut fences[src_f];
         f.sheets.insert(at, sheet);
         f.active = at;
-        f.sel.set(0);
+        f.sel.borrow_mut().clear();
         return Some(SheetMove { target: src_f, at, removed_hwnd: 0 });
     }
     if fences[dst_f].sheets.len() >= MAX_SHEETS { return None; }
@@ -435,16 +614,16 @@ fn move_sheet(fences: &mut Vec<Fence>, src_f: usize, src_s: usize, dst_f: usize,
         let f = &mut fences[target];
         f.sheets.insert(at, sheet);
         f.active = at;
-        f.sel.set(0);
+        f.sel.borrow_mut().clear();
         Some(SheetMove { target, at, removed_hwnd: removed.hwnd.get() })
     } else {
         let src = &mut fences[src_f];
         src.active = src_s.min(src.sheets.len() - 1);
-        src.sel.set(0);
+        src.sel.borrow_mut().clear();
         let dst = &mut fences[dst_f];
         dst.sheets.insert(at, sheet);
         dst.active = at;
-        dst.sel.set(0);
+        dst.sel.borrow_mut().clear();
         Some(SheetMove { target: dst_f, at, removed_hwnd: 0 })
     }
 }
@@ -460,13 +639,13 @@ fn merge_all_sheets(fences: &mut [Fence], src_f: usize, dst_f: usize) -> bool {
     let moved = {
         let src = &mut fences[src_f];
         src.active = 0;
-        src.sel.set(0);
+        src.sel.borrow_mut().clear();
         std::mem::take(&mut src.sheets)
     };
     let dst = &mut fences[dst_f];
     dst.sheets.extend(moved);
     dst.active = dst.sheets.len() - 1;
-    dst.sel.set(0);
+    dst.sel.borrow_mut().clear();
     true
 }
 
@@ -477,8 +656,8 @@ fn detach_sheet_at(fences: &mut Vec<Fence>, src_f: usize, src_s: usize, x: i32, 
     if src.sheets.len() <= 1 || src_s >= src.sheets.len() { return None; }
     let sheet = src.sheets.remove(src_s);
     src.active = src_s.min(src.sheets.len() - 1);
-    src.sel.set(0);
-    fences.push(Fence { sheets: vec![sheet], active: 0, x, y, w, h, hwnd: std::cell::Cell::new(0), sel: std::cell::Cell::new(0) });
+    src.sel.borrow_mut().clear();
+    fences.push(Fence { sheets: vec![sheet], active: 0, x, y, w, h, hwnd: std::cell::Cell::new(0), sel: std::cell::RefCell::new(Selection::default()) });
     Some(fences.len() - 1)
 }
 
@@ -714,6 +893,8 @@ unsafe fn paint(h: HWND, i: usize) {
     tab.right = tab.left + sc(PLUS_W);
     text_at(&mut surf, "+", tab, c.text, false);
 
+    let selected = f.sel.borrow().items.clone();
+    let releasing = ITEM_DRAG.lock().ok().is_some_and(|d| d.is_some_and(|d| d.dragging && d.fence == i));
     let Some(sh) = f.sheets.get_mut(f.active) else { return };
     let big = sh.view == View::Icons;
     let n = sh.items.len();
@@ -723,8 +904,11 @@ unsafe fn paint(h: HWND, i: usize) {
             View::Icons => icon_slot(k, rc.right, sh.scale),
             View::List => (PAD, list_slot(k).0, rc.right - PAD * 2, list_slot(k).1),
         };
-        let sel = f.sel.get() == k;
-        if sel { surf.fill_round(RECT { left: x, top: y, right: x + cw, bottom: y + ch }, a_of(sel_fill), sc(4)); }
+        if selected.contains(&k) {
+            // while dragging the selection toward the desktop, dim its highlight as feedback that it is picked up
+            let fill = if releasing { desk_icons::argb((body_a / 4).max(1), sel_fill) } else { a_of(sel_fill) };
+            surf.fill_round(RECT { left: x, top: y, right: x + cw, bottom: y + ch }, fill, sc(4));
+        }
         let Some(name) = sh.items.get(k) else { continue };
         let path = item_path(sh, name);
         let key = path.to_string_lossy().into_owned();
@@ -891,19 +1075,15 @@ unsafe fn item_menu(h: HWND, i: usize, k: usize, at: POINT) {
     let in_folder = FENCES.lock().map(|f| f.get(i).is_some_and(|f| f.sheets.get(f.active).is_some_and(|s| s.dir().is_some()))).unwrap_or(false);
     if !in_folder { menu::item(m, M_OUT, "\u{EE49}", t!("移出到桌面", "Move back to the desktop", ja: "デスクトップへ戻す", pt: "Devolver à área de trabalho", zh: "移出到桌面", es: "Devolver al escritorio", de: "Zurück auf den Desktop", fr: "Renvoyer au bureau", tr: "Masaüstüne geri koy", tw: "移出到桌面", ko: "바탕 화면으로 꺼내기"), false); }
     let id = menu::track_at(h, m, Some(at)) as usize;
-    let target = (|| {
-        let f = FENCES.lock().ok()?;
-        let f = f.get(i)?;
-        let s = f.sheets.get(f.active)?;
-        let name = s.items.get(k)?.clone();
-        Some((item_path(s, &name), name, s.dir().is_none()))
-    })();
+    // Right-clicking a member of a multi-selection keeps it, so every command here acts on the whole selection.
+    let selected = {
+        let chosen = selection_indices(i);
+        if chosen.is_empty() { vec![k] } else { chosen }
+    };
     if id == M_OPEN {
-        if let Some((path, _, _)) = target { let is_dir = path.is_dir(); activate(h, path, is_dir); }
+        open_items(h, i, &selected);
     } else if id == M_OUT {
-        if let Some((_, name, is_items)) = target {
-            if is_items { if let Ok(mut f) = FENCES.lock() { if let Some(s) = f.get_mut(i).and_then(|f| f.sheets.get_mut(f.active)) { if let Some(p) = s.items.iter().position(|x| *x == name) { s.items.remove(p); } } } save(); reload_desktop(h); }
-        }
+        release_items(h, i, &selected);
     }
     // track_at destroyed the menu already
     }
@@ -911,10 +1091,13 @@ unsafe fn item_menu(h: HWND, i: usize, k: usize, at: POINT) {
 
 unsafe fn bg_menu(h: HWND, i: usize, at: POINT) {
     unsafe {
+    clear_selections(); // any click on the fence's chrome/background cancels item highlights
     let m = CreatePopupMenu();
+    let sheets = FENCES.lock().map(|f| f.get(i).map(|f| f.sheets.len()).unwrap_or(0)).unwrap_or(0);
     menu::item(m, M_SHEET, "\u{E710}", t!("新建 sheet", "New sheet", ja: "シートを新規作成", pt: "Nova folha", zh: "新建 sheet", es: "Nueva hoja", de: "Neues Blatt", fr: "Nouvelle feuille", tr: "Yeni sayfa", tw: "新增頁面", ko: "새 시트"), false);
     menu::item(m, M_RENAME, "\u{E8AC}", t!("重命名这个 sheet…", "Rename this sheet…", ja: "このシートの名前を変更…", pt: "Renomear esta folha…", zh: "重命名这个 sheet…", es: "Renombrar esta hoja…", de: "Dieses Blatt umbenennen …", fr: "Renommer cette feuille…", tr: "Bu sayfayı yeniden adlandır…", tw: "重新命名此頁面…", ko: "이 시트 이름 바꾸기…"), false);
-    menu::item(m, M_DELSHEET, "\u{E74D}", t!("删除这个 sheet", "Delete this sheet", ja: "このシートを削除", pt: "Excluir esta folha", zh: "删除这个 sheet", es: "Eliminar esta hoja", de: "Dieses Blatt löschen", fr: "Supprimer cette feuille", tr: "Bu sayfayı sil", tw: "刪除此頁面", ko: "이 시트 삭제"), false);
+    // The last sheet cannot be deleted on its own: with one sheet the only way out is dissolving the whole fence.
+    if sheets > 1 { menu::item(m, M_DELSHEET, "\u{E74D}", t!("删除这个 sheet", "Delete this sheet", ja: "このシートを削除", pt: "Excluir esta folha", zh: "删除这个 sheet", es: "Eliminar esta hoja", de: "Dieses Blatt löschen", fr: "Supprimer cette feuille", tr: "Bu sayfayı sil", tw: "刪除此頁面", ko: "이 시트 삭제"), false); }
     menu::sep(m);
     menu::item(m, M_MAP, "\u{E8B7}", t!("映射文件夹…", "Mirror a folder…", ja: "フォルダーを割り当て…", pt: "Espelhar pasta…", zh: "映射文件夹…", es: "Reflejar carpeta…", de: "Ordner spiegeln …", fr: "Refléter un dossier…", tr: "Klasör eşle…", tw: "映射資料夾…", ko: "폴더 미러…"), false);
     menu::item(m, M_UNMAP, "\u{E892}", t!("恢复为收纳格", "Back to an items sheet", ja: "収納に戻す", pt: "Voltar a cerca", zh: "恢复为收纳格", es: "Volver a cerca", de: "Zurück zum Fence", fr: "Revenir à la fence", tr: "Çite dön", tw: "恢復為收納格", ko: "펜스로 돌아가기"), false);
@@ -935,7 +1118,8 @@ unsafe fn bg_menu(h: HWND, i: usize, at: POINT) {
     }
     menu::submenu(m, "\u{E740}", t!("图标大小", "Icon size", ja: "アイコンのサイズ", pt: "Tamanho dos ícones", zh: "图标大小", es: "Tamaño de los iconos", de: "Symbolgröße", fr: "Taille des icônes", tr: "Simge boyutu", tw: "圖示大小", ko: "아이콘 크기"), sizes);
     menu::sep(m);
-    menu::item(m, M_DELETE, "\u{E74D}", t!("删除收纳格", "Delete fence", ja: "フェンスを削除", pt: "Excluir fence", zh: "删除收纳格", es: "Eliminar fence", de: "Fence löschen", fr: "Supprimer la fence", tr: "Çiti sil", tw: "刪除收納格", ko: "펜스 삭제"), false);
+    let dissolve = t!("Расформировать фенс", "Dissolve fence", ja: "フェンスを解散", pt: "Dissolver cerca", zh: "解散格子", es: "Disolver valla", de: "Fence auflösen", fr: "Dissoudre la fence", tr: "Çiti dağıt", tw: "解散收納格", ko: "펜스 해산");
+    menu::item(m, M_DELETE, "\u{E74D}", dissolve, false);
     let id = menu::track_at(h, m, Some(at)) as usize;
     let mut changed = false;
     let mut want_delete = false;
@@ -945,10 +1129,10 @@ unsafe fn bg_menu(h: HWND, i: usize, at: POINT) {
     if let Ok(mut f) = FENCES.lock() {
         if let Some(f) = f.get_mut(i) {
             match id {
-                M_SHEET if f.sheets.len() < MAX_SHEETS => { let n = f.sheets.len() + 1; f.sheets.push(Sheet::new(&format!("{} {}", t!("收纳格", "Fence", tw: "收納格"), n))); f.active = f.sheets.len() - 1; changed = true; }
-                M_DELSHEET if f.sheets.len() > 1 => { f.sheets.remove(f.active); f.active = f.active.saturating_sub(1); changed = true; }
+                M_SHEET if f.sheets.len() < MAX_SHEETS => { let n = f.sheets.len() + 1; f.sheets.push(Sheet::new(&format!("{} {}", t!("收纳格", "Fence", tw: "收納格"), n))); f.active = f.sheets.len() - 1; f.sel.borrow_mut().clear(); changed = true; }
+                M_DELSHEET if f.sheets.len() > 1 => { f.sheets.remove(f.active); f.active = f.active.saturating_sub(1); f.sel.borrow_mut().clear(); changed = true; }
                 M_MAP => want_map = true,
-                M_UNMAP => { if let Some(s) = f.sheets.get_mut(f.active) { s.folder = None; changed = true; } }
+                M_UNMAP => { if let Some(s) = f.sheets.get_mut(f.active) { s.folder = None; s.items.clear(); f.sel.borrow_mut().clear(); changed = true; } }
                 M_ICONS | M_LIST => { if let Some(s) = f.sheets.get_mut(f.active) { s.view = if id == M_ICONS { View::Icons } else { View::List }; changed = true; } }
                 id if SIZES.iter().any(|(sid, _)| *sid == id) => { if let Some((_, preset)) = SIZES.iter().find(|(sid, _)| *sid == id) { if let Some(s) = f.sheets.get_mut(f.active) { s.scale = *preset; changed = true; } } }
                 M_DELETE => want_delete = true,
@@ -960,7 +1144,9 @@ unsafe fn bg_menu(h: HWND, i: usize, at: POINT) {
     if want_map {
         if let Some(dir) = pick_folder(GetParent(h)) {
             if let Ok(mut f) = FENCES.lock() {
-                if let Some(s) = f.get_mut(i).and_then(|f| f.sheets.get_mut(f.active)) { s.folder = Some(PathBuf::from(&dir)); s.items.clear(); changed = true; }
+                if let Some(f) = f.get_mut(i) {
+                    if let Some(s) = f.sheets.get_mut(f.active) { s.folder = Some(PathBuf::from(&dir)); s.items.clear(); f.sel.borrow_mut().clear(); changed = true; }
+                }
             }
         }
     }
@@ -1182,7 +1368,25 @@ unsafe fn context_menu(h: HWND, i: usize, pt: POINT) {
     let n = FENCES.lock().ok().and_then(|f| f.get(i).and_then(|f| f.sheets.get(f.active)).map(|s| s.items.len())).unwrap_or(0);
     let mut sp = pt; ClientToScreen(h, &mut sp);
     match FENCES.lock().ok().and_then(|f| f.get(i).and_then(|f| f.sheets.get(f.active)).and_then(|sh| item_at(pt, sh, rc.right, n))) {
-        Some(k) => { if let Ok(mut f) = FENCES.lock() { if let Some(f) = f.get_mut(i) { f.sel.set(k); } } item_menu(h, i, k, sp); }
+        Some(k) => {
+            // Explorer's multi-selection rule: right-click an unselected item selects only it; right-click any member
+            // of the current selection keeps the whole selection so the menu command applies to every selected item.
+            let mut changed = vec![];
+            if let Ok(mut fences) = FENCES.lock() {
+                let (left, right) = fences.split_at_mut(i);
+                for other in left.iter_mut().chain(right.iter_mut().skip(1)) {
+                    let mut sel = other.sel.borrow_mut();
+                    if !sel.items.is_empty() { sel.clear(); changed.push(other.hwnd.get()); }
+                }
+                if let Some(f) = fences.get_mut(i) {
+                    let mut sel = f.sel.borrow_mut();
+                    if !sel.contains(k) { sel.select_only(k); }
+                    changed.push(f.hwnd.get());
+                }
+            }
+            invalidate_hwnds(&changed);
+            item_menu(h, i, k, sp);
+        }
         None => bg_menu(h, i, sp),
     }
     InvalidateRect(h, ptr::null(), 0);
@@ -1256,6 +1460,68 @@ unsafe fn update_sheet_drag_move(h: HWND, i: usize, lp: LPARAM) -> bool {
     SetCursor(LoadCursorW(ptr::null_mut(), IDC_SIZEALL));
     true
     }
+}
+
+/// A left-move while an item press is captured: until the system drag threshold it is still a click; after it the
+/// whole selection is being dragged out, with a move cursor and dimmed highlight.
+unsafe fn update_item_drag_move(h: HWND, i: usize, lp: LPARAM) -> bool {
+    let pt = POINT { x: lp as i16 as i32, y: (lp >> 16) as i16 as i32 };
+    let mut sp = pt;
+    unsafe { ClientToScreen(h, &mut sp) };
+    let started = {
+        let mut g = ITEM_DRAG.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(d) = g.as_mut() else { return false };
+        if d.fence != i { return false; }
+        if !d.dragging {
+            let (tx, ty) = unsafe { (GetSystemMetrics(SM_CXDRAG).max(sc(4)), GetSystemMetrics(SM_CYDRAG).max(sc(4))) };
+            if !drag_passed(sp.x - d.start_x, sp.y - d.start_y, tx, ty) { return true; }
+            d.dragging = true;
+            true
+        } else { false }
+    };
+    if started { trace(&format!("items fence{i} drag started")); invalidate_fence(i); }
+    unsafe { SetCursor(LoadCursorW(ptr::null_mut(), IDC_SIZEALL)); }
+    true
+}
+
+/// Whether a screen point lies on any fence window (used to cancel an item drag released over a fence).
+fn over_any_fence(screen: POINT) -> bool {
+    let Ok(fences) = FENCES.lock() else { return false };
+    fences.iter().any(|f| {
+        let hw = f.hwnd.get();
+        if hw == 0 { return false; }
+        let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        unsafe { GetWindowRect(hw as *mut _, &mut rc); }
+        screen.x >= rc.left && screen.x < rc.right && screen.y >= rc.top && screen.y < rc.bottom
+    })
+}
+
+/// Whether the top window at this screen point belongs to the open desktop (its icon list or desktop chrome), as
+/// opposed to another application covering the wallpaper.
+fn over_open_desktop(point: POINT) -> bool {
+    let hit = unsafe { WindowFromPoint(point) };
+    if hit.is_null() { return false; }
+    let list = ST.with_borrow(|st| st.list);
+    if list.is_null() { return false; }
+    unsafe {
+        let root = GetAncestor(hit, GA_ROOT);
+        let desktop = GetAncestor(list as HWND, GA_ROOT);
+        !root.is_null() && root == desktop
+    }
+}
+
+/// Ends a dragged selection. Releasing outside every fence and over the open desktop removes those names from the
+/// items sheet; their files were never moved, so the desktop icons simply reappear. Anything else cancels the drag.
+fn finish_item_drag(h: HWND, i: usize, drop: POINT) -> bool {
+    if over_any_fence(drop) || !over_open_desktop(drop) {
+        invalidate_fence(i);
+        trace(&format!("items fence{i} drag cancelled (not released on bare desktop)"));
+        return false;
+    }
+    let selected = selection_indices(i);
+    let released = release_items(h, i, &selected);
+    trace(&format!("items fence{i} released {} selected item(s) to the desktop", selected.len()));
+    released
 }
 
 /// Tears a sheet off into a new fence around the drop point. Its tab lands under the pointer as it was grabbed, and
@@ -1415,6 +1681,7 @@ unsafe extern "system" fn fence_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
             let n = FENCES.lock().ok().and_then(|f| f.get(i).and_then(|f| f.sheets.get(f.active)).map(|s| s.items.len())).unwrap_or(0);
             // the edges resize through WM_NCHITTEST (the system), so only the client area arrives here
             if pt.y < title_h() {
+                clear_selections(); // pressing a tab, "+" or blank title-bar space cancels item highlights
                 // a tab: switch the active sheet; the "+" at its right adds one. The lock is taken and dropped
                 // before any repaint: paint re-enters and takes the same lock (a let-chain held it across the call)
                 let mut left = sc(TITLE_INSET);
@@ -1428,7 +1695,7 @@ unsafe extern "system" fn fence_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
                     let switched = FENCES.lock().ok().is_some_and(|mut f| f.get_mut(i).is_some_and(|f| {
                         let switched = f.active != k;
                         f.active = k;
-                        f.sel.set(0);
+                        f.sel.borrow_mut().clear();
                         switched
                     }));
                     if switched { save(); } // remember where each fence was left, beyond this session
@@ -1466,11 +1733,20 @@ unsafe extern "system" fn fence_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
             let item_hit = FENCES.lock().ok().and_then(|f| f.get(i).and_then(|f| f.sheets.get(f.active)).and_then(|sh| item_at(pt, sh, w, n)));
             if let Some(k) = item_hit {
                 trace(&format!("fence{i} down item{k}"));
-                if let Ok(mut f) = FENCES.lock() { if let Some(f) = f.get_mut(i) { f.sel.set(k); } }
+                let ctrl = GetKeyState(windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_CONTROL as i32) < 0;
+                let shift = GetKeyState(windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT as i32) < 0;
+                if let Some(mut d) = press_item(i, k, ctrl, shift) {
+                    let mut sp = pt; ClientToScreen(h, &mut sp);
+                    d.start_x = sp.x; d.start_y = sp.y;
+                    *ITEM_DRAG.lock().unwrap_or_else(|e| e.into_inner()) = Some(d);
+                    SetCapture(h);
+                }
                 InvalidateRect(h, ptr::null(), 0);
                 return 0;
             }
+            clear_selections(); // blank body of a fence: same as clicking its chrome
             trace(&format!("fence{i} down background"));
+            InvalidateRect(h, ptr::null(), 0);
             0
         }
         WM_LBUTTONDBLCLK => {
@@ -1502,10 +1778,12 @@ unsafe extern "system" fn fence_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
             0
         }
         WM_SETCURSOR => {
-            let dragging = SHEET_DRAG.lock().map(|d| d.as_ref().is_some_and(|d| d.dragging)).unwrap_or(false);
-            if dragging { SetCursor(LoadCursorW(ptr::null_mut(), IDC_SIZEALL)); 1 } else { DefWindowProcW(h, m, wp, lp) }
+            let sheet_dragging = SHEET_DRAG.lock().map(|d| d.as_ref().is_some_and(|d| d.dragging)).unwrap_or(false);
+            let item_dragging = ITEM_DRAG.lock().map(|d| d.as_ref().is_some_and(|d| d.dragging)).unwrap_or(false);
+            if sheet_dragging || item_dragging { SetCursor(LoadCursorW(ptr::null_mut(), IDC_SIZEALL)); 1 } else { DefWindowProcW(h, m, wp, lp) }
         }
         WM_MOUSEMOVE => {
+            if update_item_drag_move(h, i, lp) { return 0; }
             if update_sheet_drag_move(h, i, lp) { return 0; }
             // re-entrancy guard: SetWindowPos below can dispatch messages back into this proc while the track state
             // is away; the async position change keeps the sync SendMessage path out of the drag entirely
@@ -1528,10 +1806,45 @@ unsafe extern "system" fn fence_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
             IN_MOVE.store(false, Relaxed);
             0
         }
+        WM_KEYDOWN => {
+            let vk = wp as u16;
+            let ctrl = GetKeyState(windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_CONTROL as i32) < 0;
+            if vk == windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_RETURN {
+                let selected = selection_indices(i);
+                if !selected.is_empty() { open_items(h, i, &selected); return 0; }
+            } else if vk == windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE {
+                clear_selections();
+                return 0;
+            } else if ctrl && vk == b'A' as u16 {
+                select_all_items(i);
+                return 0;
+            }
+            DefWindowProcW(h, m, wp, lp)
+        }
+        WM_NCLBUTTONDOWN | WM_NCRBUTTONDOWN => { clear_selections(); DefWindowProcW(h, m, wp, lp) }
         WM_LBUTTONUP | WM_CAPTURECHANGED => {
             trace(&format!("up/capturechanged msg={m}"));
             // ReleaseCapture() dispatches WM_CAPTURECHANGED synchronously back into this proc: both states are taken
             // and every lock dropped BEFORE releasing, so the re-entrant arm does not deadlock or finish twice.
+            let item_drag = ITEM_DRAG.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if let Some(d) = item_drag {
+                if m == WM_LBUTTONUP {
+                    if d.dragging {
+                        let pt = POINT { x: lp as i16 as i32, y: (lp >> 16) as i16 as i32 };
+                        let mut drop = pt; ClientToScreen(h, &mut drop);
+                        finish_item_drag(h, i, drop);
+                    } else if d.collapse_on_up {
+                        if let Ok(mut fences) = FENCES.lock() {
+                            if let Some(f) = fences.get_mut(i) { f.sel.borrow_mut().select_only(d.item); }
+                        }
+                        InvalidateRect(h, ptr::null(), 0);
+                    }
+                    ReleaseCapture();
+                } else if d.dragging {
+                    invalidate_fence(i);
+                }
+                return 0;
+            }
             let sheet = SHEET_DRAG.lock().unwrap_or_else(|e| e.into_inner()).take();
             if let Some(d) = sheet {
                 if let Some(SheetDrop::Fence { fence, .. }) = d.target { if fence != i { invalidate_fence(fence); } }
@@ -1711,7 +2024,7 @@ mod tests {
     fn fence_with(items: &[&str]) -> Fence {
         let mut s = Sheet::new("f");
         s.items = items.iter().map(|s| s.to_string()).collect();
-        Fence { sheets: vec![s], active: 0, x: 10, y: 20, w: 300, h: 260, hwnd: std::cell::Cell::new(0), sel: std::cell::Cell::new(0) }
+        Fence { sheets: vec![s], active: 0, x: 10, y: 20, w: 300, h: 260, hwnd: std::cell::Cell::new(0), sel: std::cell::RefCell::new(Selection::default()) }
     }
 
     fn fence_titles(titles: &[&str]) -> Fence {
@@ -1895,18 +2208,20 @@ mod tests {
     }
 
     #[test]
-    fn minimum_width_fits_every_tab_and_the_plus_button() {
+    fn minimum_width_fits_every_tab_plus_and_a_trailing_drag_gap() {
         ui::set_dpi(96);
         let (tab, gap) = (sc(64), sc(TAB_GAP));
-        let control_inset = sc(PLUS_W) + sc(EDGE);
+        let control_inset = sc(PLUS_W) + sc(PLUS_TRAILING_GAP) + sc(EDGE).max(6).max(sc(TITLE_INSET));
         assert_eq!(min_fence_width(1), sc(TITLE_INSET) + tab + gap + control_inset);
         assert_eq!(min_fence_width(5), sc(TITLE_INSET) + 5 * (tab + gap) + control_inset);
         assert_eq!(min_fence_width(5) - min_fence_width(4), tab + gap);
-        // at the minimum width the "+" ends exactly where the right-edge grip begins, so it stays clickable
-        assert_eq!(plus_left(5) + sc(PLUS_W), min_fence_width(5) - sc(EDGE));
+        // at the minimum width the "+" is followed by one whole "+"-width of blank, grabbable title bar before the grip
+        assert_eq!(PLUS_TRAILING_GAP, PLUS_W);
+        assert_eq!(plus_left(5) + sc(PLUS_W) + sc(PLUS_TRAILING_GAP), min_fence_width(5) - sc(EDGE));
+        assert!(plus_left(5) + sc(PLUS_W) < min_fence_width(5) - sc(EDGE));
         ui::set_dpi(192);
         assert_eq!(plus_left(5), 672);
-        assert_eq!(min_fence_width(5), 728);
+        assert_eq!(min_fence_width(5), 772); // old 728 + one 22-DIP "+" width at 200%
     }
 
     #[test]
@@ -1966,7 +2281,7 @@ mod tests {
     fn a_whole_fence_merge_is_atomic_when_the_combined_tab_count_exceeds_the_limit() {
         let mut src = fence_titles(&["A", "B"]);
         src.active = 1;
-        src.sel.set(1);
+        src.sel.borrow_mut().select_only(1);
         let mut dst = fence_titles(&[]);
         dst.sheets = (0..MAX_SHEETS - 1).map(|k| Sheet::new(&format!("T{k}"))).collect(); // 31 sheets: one slot left
         dst.active = MAX_SHEETS - 2;
@@ -1975,7 +2290,7 @@ mod tests {
         // 31 + 2 = 33 > 32: neither side loses or reorders anything.
         assert!(!merge_all_sheets(&mut fences, 0, 1));
         assert_eq!(titles(&fences[0]), ["A", "B"]);
-        assert_eq!((fences[0].active, fences[0].sel.get()), (1, 1));
+        assert_eq!((fences[0].active, fences[0].sel.borrow().items.clone()), (1, vec![1]));
         assert_eq!(titles(&fences[1]), before_dst);
         assert_eq!(fences[1].active, MAX_SHEETS - 2);
         assert!(!merge_all_sheets(&mut fences, 1, 1)); // a fence never merges into itself
@@ -2005,5 +2320,32 @@ mod tests {
         assert_eq!(new_names(&existing, &incoming), ["C", "D"]);
         let only_duplicates = vec!["B".to_string(), "A".to_string()];
         assert!(new_names(&existing, &only_duplicates).is_empty());
+    }
+
+    #[test]
+    fn item_selection_supports_multiple_toggle_ranges_and_release() {
+        let mut s = Selection::default();
+        assert!(s.items.is_empty()); // a fresh fence highlights nothing
+        s.select_only(2);
+        assert_eq!((s.items.as_slice(), s.anchor), (&[2][..], Some(2)));
+        s.toggle(4);
+        assert_eq!((s.items.as_slice(), s.anchor), (&[2, 4][..], Some(4))); // Ctrl-click adds
+        s.toggle(2);
+        assert_eq!((s.items.as_slice(), s.anchor), (&[4][..], Some(2))); // Ctrl-click removes again
+        s.extend_to(1);
+        assert_eq!((s.items.as_slice(), s.anchor), (&[1, 2][..], Some(2))); // Shift replaces the selection with the anchored range
+        s.extend_to(3);
+        assert_eq!((s.items.as_slice(), s.anchor), (&[2, 3][..], Some(2)));
+        s.clear();
+        assert!(s.items.is_empty() && s.anchor.is_none());
+        s.select_all(4);
+        assert_eq!((s.items.as_slice(), s.anchor), (&[0, 1, 2, 3][..], Some(0)));
+        s.retain(2);
+        assert_eq!((s.items.as_slice(), s.anchor), (&[0, 1][..], Some(0)));
+
+        let mut items: Vec<String> = ["A", "B", "C", "D", "E"].into_iter().map(String::from).collect();
+        assert_eq!(release_names(&mut items, &[3, 0, 3, 99]), 2); // unsorted, duplicate and stale indexes are safe
+        assert_eq!(items, ["B", "C", "E"]);
+        assert_eq!(release_names(&mut items, &[]), 0);
     }
 }
