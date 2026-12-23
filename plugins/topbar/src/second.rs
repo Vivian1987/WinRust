@@ -775,10 +775,7 @@ unsafe fn press_button(hwnd: HWND, i: i32, msg: u32, wp: WPARAM) {
                     if !crate::click_group(&wins) {
                         let at = wins.iter().position(|&w| w == GetForegroundWindow());
                         let w = wins[at.map_or(0, |a| (a + 1) % wins.len())];
-                        if IsIconic(w) != 0 {
-                            ShowWindow(w, SW_RESTORE);
-                        }
-                        SetForegroundWindow(w);
+                        bring(w);
                     }
                 }
                 // idle here but maybe open elsewhere: launch, and never touch that monitor's windows
