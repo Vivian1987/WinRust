@@ -643,7 +643,7 @@ unsafe fn fill_bg_dirty(surf: &mut Surface, dirty: RECT, live: bool, cutouts: &[
             let mem = CreateCompatibleDC(surf.dc);
             if !mem.is_null() {
                 let old = SelectObject(mem, bmp as HGDIOBJ);
-                BitBlt(surf.dc, x0, y0, x1 - x0, y1 - y0, mem, x0, y0, SRCCOPY);
+                BitBlt(surf.dc, x0, y0, x1 - x0, y1 - y0, mem, x0 + desk::list_offset().0, y0 + desk::list_offset().1, SRCCOPY);
                 SelectObject(mem, old); DeleteDC(mem);
             }
             let buf = std::slice::from_raw_parts_mut(surf.bits, (cw * ch) as usize);
@@ -781,9 +781,11 @@ unsafe fn render_core(list: HWND, dirty_opt: Option<RECT>, paint_dc: Option<HDC>
             let (scr, pt0, sz) = (GetDC(ptr::null_mut()), POINT { x: 0, y: 0 }, SIZE { cx: cw, cy: ch });
             let bf = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
             let partial = was_ready && (eff.left > 0 || eff.top > 0 || eff.right < cw || eff.bottom < ch);
-            let ulwi = UPDATELAYEREDWINDOWINFO { cbSize: size_of::<UPDATELAYEREDWINDOWINFO>() as u32, hdcDst: scr, pptDst: &pt0, psize: &sz, hdcSrc: surf.dc, pptSrc: &pt0, crKey: 0, pblend: &bf, dwFlags: ULW_ALPHA, prcDirty: &eff };
+            let (x, y) = desk::list_offset();
+            let dst = POINT { x, y };
+            let ulwi = UPDATELAYEREDWINDOWINFO { cbSize: size_of::<UPDATELAYEREDWINDOWINFO>() as u32, hdcDst: scr, pptDst: &dst, psize: &sz, hdcSrc: surf.dc, pptSrc: &pt0, crKey: 0, pblend: &bf, dwFlags: ULW_ALPHA, prcDirty: &eff };
             if !partial || UpdateLayeredWindowIndirect(list, &ulwi) == 0 {
-                UpdateLayeredWindow(list, scr, &pt0, &sz, surf.dc, &pt0, 0, &bf, ULW_ALPHA);
+                UpdateLayeredWindow(list, scr, &dst, &sz, surf.dc, &pt0, 0, &bf, ULW_ALPHA);
             }
             ReleaseDC(ptr::null_mut(), scr);
         } else {
