@@ -321,16 +321,18 @@ fn load_tab(h: HWND, i: usize) -> bool {
     true
 }
 
-/// Opens a new tab on the current folder.
-pub(super) fn tab_new() {
+/// Opens a new tab on This PC, like Explorer's Ctrl+T (a tab that copied the current folder was confusing).
+/// `h` is the main window: loading with the chrome handle mis-lays the list out.
+pub(super) fn tab_new(h: HWND) {
     wm::NETWORK_NAV.bump();
-    let scroll = save_tab_view();
+    let _scroll = save_tab_view();
     let tab = ST.with_borrow_mut(|st| {
-        st.tabs.push(Tab { dir: st.dir.clone(), scroll, selected: None });
+        st.tabs.push(Tab { dir: PathBuf::from(THIS_PC), scroll: None, selected: None });
         st.active = st.tabs.len() - 1;
         st.tab
     });
     tab_text(tab, 0, "", true);
+    load(h, PathBuf::from(THIS_PC));
 }
 
 /// Opens `dir` in a new tab, staying on the current one (middle click on a folder row).

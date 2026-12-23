@@ -2794,6 +2794,13 @@ fn drive_inventory() -> Vec<Drive> {
             }
             let mut label = wstr(label.as_ptr());
             if icon == SIID_DRIVENET {
+                // the share answers free space when it is alive; a dead one just leaves the capacity off (#1109)
+                let (mut free, mut total) = (0u64, 0u64);
+                if GetDiskFreeSpaceExW(path.as_ptr(), &mut free, &mut total, ptr::null_mut()) != 0 && total > 0 {
+                    cap = Some((free, total));
+                }
+            }
+            if icon == SIID_DRIVENET {
                 // the local redirector's table, not the server: a dead share answers at once (#1109)
                 let (local, mut remote) = (w(&format!("{letter}:")), [0u16; 300]);
                 let mut len = remote.len() as u32;
