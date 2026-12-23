@@ -11,7 +11,7 @@ thread_local! {
 }
 
 #[derive(Copy, Clone)]
-struct FrameBuf {
+pub(super) struct FrameBuf {
     dc: HDC,
     bmp: HBITMAP,
     bits: *mut u32,
@@ -21,7 +21,12 @@ struct FrameBuf {
 }
 
 impl FrameBuf {
-    const EMPTY: Self = Self { dc: null_mut(), bmp: null_mut(), bits: null_mut(), w: 0, h: 0, dib: false };
+    pub(super) unsafe fn release(self) {
+        if !self.dc.is_null() { DeleteDC(self.dc); }
+        if !self.bmp.is_null() { DeleteObject(self.bmp); }
+    }
+
+    pub(super) const EMPTY: Self = Self { dc: null_mut(), bmp: null_mut(), bits: null_mut(), w: 0, h: 0, dib: false };
 }
 
 /// Fills `r` (right / bottom exclusive) in colour `c`; `rad` > 0 rounds the corners (rad = corner diameter), anti-aliased
@@ -555,7 +560,7 @@ pub(crate) unsafe fn back_buffer(wdc: HDC, w: i32, h: i32, per_pixel: bool) -> (
 }
 
 /// Reuses the bar's offscreen back buffer across paints, reallocating only when size or alpha mode changes.
-unsafe fn frame_buffer(slot: &Cell<FrameBuf>, wdc: HDC, w: i32, h: i32, dib: bool) -> (HDC, *mut u32) {
+pub(super) unsafe fn frame_buffer(slot: &Cell<FrameBuf>, wdc: HDC, w: i32, h: i32, dib: bool) -> (HDC, *mut u32) {
     let (w, h) = (w.max(1), h.max(1));
     let mut f = slot.get();
     if !f.dc.is_null() && !f.bmp.is_null() && f.w == w && f.h == h && f.dib == dib {
@@ -1072,6 +1077,12 @@ mod tests {
             assert!(!bits4.is_null());
             assert_ne!(slot.get().bmp, bmp3);
 
+            let other = Cell::new(FrameBuf::EMPTY);
+            let (dc5, _) = frame_buffer(&other, scr, 120, 32, false);
+            assert!(!dc5.is_null() && dc5 != dc4);
+            assert_eq!(frame_buffer(&slot, scr, 96, 24, true), (dc4, bits4));
+            assert_eq!(frame_buffer(&other, scr, 120, 32, false).0, dc5);
+            other.get().release();
             let final_buf = slot.get();
             DeleteDC(final_buf.dc);
             DeleteObject(final_buf.bmp);

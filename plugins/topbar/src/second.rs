@@ -9,6 +9,7 @@ use windows_sys::Win32::Graphics::Gdi::{EnumDisplayMonitors, HMONITOR, MONITORIN
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI, SetThreadDpiAwarenessContext};
 
 thread_local! {
+    static FRAMES: RefCell<HashMap<HWND, Cell<FrameBuf>>> = RefCell::new(HashMap::new());
     static BARS: RefCell<Vec<(HWND, [i32; 4])>> = const { RefCell::new(Vec::new()) }; // window and its monitor (l, t, r, b)
     // the scale the rest of the bar (and the shared icon caches) run at, noted while a bar is drawn at its own monitor's scale
     static BASE: Cell<f32> = const { Cell::new(1.0) };
@@ -356,6 +357,9 @@ pub(crate) unsafe fn release() {
     for (w, _) in BARS.take() {
         crate::drop_target::uninstall(w);
         DestroyWindow(w);
+        if let Some(slot) = FRAMES.with_borrow_mut(|frames| frames.remove(&w)) {
+            slot.get().release();
+        }
     }
     restore_work_areas();
 }
@@ -631,9 +635,14 @@ unsafe fn paint(hwnd: HWND) {
     let mut cr: RECT = zeroed();
     GetClientRect(hwnd, &mut cr);
     let alpha = bar_alpha();
-    let dc = CreateCompatibleDC(wdc);
-    let (bmp, bits) = back_buffer(wdc, cr.right, cr.bottom, alpha < 255);
-    let old = SelectObject(dc, bmp);
+    let (dc, bits) = FRAMES.with_borrow_mut(|frames| {
+        let slot = frames.entry(hwnd).or_insert_with(|| Cell::new(FrameBuf::EMPTY));
+        frame_buffer(slot, wdc, cr.right, cr.bottom, alpha < 255)
+    });
+    if dc.is_null() {
+        EndPaint(hwnd, &ps);
+        return;
+    }
     SetBkMode(dc, TRANSPARENT as i32);
     let [f_txt, f_small, _, f_bold] = bar_fonts();
     let of = SelectObject(dc, f_txt);
@@ -742,9 +751,6 @@ unsafe fn paint(hwnd: HWND) {
 
     present(hwnd, wdc, dc, bits, &bg, cr, alpha);
     SelectObject(dc, of);
-    SelectObject(dc, old);
-    DeleteObject(bmp);
-    DeleteDC(dc);
     EndPaint(hwnd, &ps);
 }
 
