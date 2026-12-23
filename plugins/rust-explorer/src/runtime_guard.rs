@@ -48,29 +48,44 @@ unsafe extern "system" fn native_crash_log(ei: *const windows::Win32::System::Di
     }
 }
 
+/// Guarantees the log directory exists before any hook is installed: a crash handler cannot create a directory tree
+/// safely on a corrupted or exhausted heap, so the eager setup happens here, on the normal startup path.
+fn ensure_log_dir(dir: &Path) -> Option<PathBuf> {
+    std::fs::create_dir_all(dir).ok()?;
+    Some(dir.to_path_buf())
+}
+
+fn prepare_log_dir() -> Option<PathBuf> {
+    let appdata = std::env::var_os("APPDATA")?;
+    ensure_log_dir(&PathBuf::from(appdata).join("WinRust"))
+}
+
 /// Installs the panic and native-crash breadcrumb hooks. Call once at the start of `main`.
 pub(super) fn install() {
+    // Prepare `%APPDATA%\WinRust` first, including on a fresh profile where the application directory does not exist
+    // yet. If it cannot be prepared, the panic hook stays a no-op for the file and the native filter is not registered.
+    let log_dir = prepare_log_dir();
+    let panic_log = log_dir.as_ref().map(|dir| dir.join("panic.log"));
     // panic = abort in this workspace: without a hook the message dies with the process and a crash in a window proc
     // would be undiagnosable (WER is disabled by the debloat plugin)
-    std::panic::set_hook(Box::new(|info| {
+    std::panic::set_hook(Box::new(move |info| {
+        let Some(path) = panic_log.as_ref() else { return };
         let msg = if let Some(s) = info.payload().downcast_ref::<&str>() { s.to_string() }
             else if let Some(s) = info.payload().downcast_ref::<String>() { s.clone() } else { "panic".into() };
         let bt = std::backtrace::Backtrace::capture().to_string();
         let line = format!("{} panic at {}: {}\nbacktrace:\n{}\n----\n", std::env::var("RX_PANIC_TAG").unwrap_or_default(), info.location().map(|l| format!("{}:{}", l.file(), l.line())).unwrap_or_default(), msg, bt);
-        if let Some(dir) = std::env::var_os("APPDATA") {
-            use std::io::Write as _;
-            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(PathBuf::from(dir).join(r"WinRust\panic.log")) { let _ = f.write_all(line.as_bytes()); }
-        }
+        use std::io::Write as _;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) { let _ = f.write_all(line.as_bytes()); }
     }));
     // native crashes (access violations in unsafe code) skip the Rust panic hook: record code + address relative to
     // this exe, then keep the normal crash flow
-    if let Some(dir) = std::env::var_os("APPDATA") {
-        let mut path: Vec<u16> = dir.to_string_lossy().encode_utf16().collect();
-        path.extend(r"\WinRust\native-crash.log".encode_utf16());
+    if let Some(dir) = log_dir {
+        let mut path: Vec<u16> = dir.join("native-crash.log").to_string_lossy().encode_utf16().collect();
+        path.push(0); // CreateFileW expects a NUL-terminated path
         let _ = NATIVE_CRASH_LOG_PATH.set(path);
-    }
-    unsafe {
-        windows::Win32::System::Diagnostics::Debug::SetUnhandledExceptionFilter(Some(native_crash_log));
+        unsafe {
+            windows::Win32::System::Diagnostics::Debug::SetUnhandledExceptionFilter(Some(native_crash_log));
+        }
     }
 }
 
@@ -83,5 +98,25 @@ pub(super) fn next_message(msg: &mut MSG) -> bool {
         if got > 0 { return true; }
         if got == 0 { return false; }
         unsafe { windows_sys::Win32::System::Threading::Sleep(16) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_log_directory_is_created_before_a_crash_can_need_it() {
+        let base = std::env::temp_dir().join(format!("winrust-runtime-guard-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let dir = base.join("WinRust");
+        assert!(!dir.exists());
+        assert_eq!(ensure_log_dir(&dir), Some(dir.clone()));
+        assert!(dir.is_dir());
+        // An existing directory is accepted, so repeated startup and an existing profile keep working.
+        assert_eq!(ensure_log_dir(&dir), Some(dir.clone()));
+        // The directory can now accept the actual log file opened by the hooks.
+        assert!(std::fs::File::create(dir.join("panic.log")).is_ok());
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
