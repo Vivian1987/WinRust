@@ -182,6 +182,7 @@ struct ItemDrag {
     start_y: i32,
     dragging: bool,
     collapse_on_up: bool, // plain click on one item of a multi-selection collapses to that item if no drag starts
+    target: Option<usize>, // destination cell within the same sheet while dragging; None outside or over the selection
 }
 static ITEM_DRAG: Mutex<Option<ItemDrag>> = Mutex::new(None);
 
@@ -210,7 +211,11 @@ fn save_text(fences: &[Fence]) -> String {
         for sh in &f.sheets {
             let title = sh.title.replace('\t', " ");
             match &sh.folder {
-                Some(dir) => s.push_str(&format!("sheet\t{}\tfolder\t{}\t{}\t{}\n", title, dir.to_string_lossy(), if sh.view == View::Icons { "icons" } else { "list" }, sh.scale)),
+                Some(dir) => {
+                    s.push_str(&format!("sheet\t{}\tfolder\t{}\t{}\t{}\n", title, dir.to_string_lossy(), if sh.view == View::Icons { "icons" } else { "list" }, sh.scale));
+                    // The folder stays live, but remember the user's manual/sorted display order of its known members.
+                    for name in &sh.items { s.push_str(&format!("item\t{}\n", name.replace('\t', " "))); }
+                }
                 None => {
                     s.push_str(&format!("sheet\t{}\titems\t{}\t{}\n", title, if sh.view == View::Icons { "icons" } else { "list" }, sh.scale));
                     for i in &sh.items { s.push_str(&format!("item\t{}\n", i.replace('\t', " "))); }
@@ -332,8 +337,8 @@ fn selection_indices(i: usize) -> Vec<usize> {
 }
 
 /// Applies a left press on item `k`: plain click selects one, Ctrl toggles, Shift selects the range from the anchor.
-/// Selecting in this fence clears highlights in every other fence. Returns the pending drag state only for an items
-/// sheet where a drag may release membership; folder mirrors can select/open/copy but their files are not held.
+/// Selecting in this fence clears highlights in every other fence. Returns the pending drag state for any non-empty
+/// sheet: a drag inside the sheet reorders positions; only an items sheet can also release membership on the desktop.
 fn press_item(i: usize, k: usize, ctrl: bool, shift: bool) -> Option<ItemDrag> {
     let mut changed = vec![];
     let mut pending = None;
@@ -345,7 +350,6 @@ fn press_item(i: usize, k: usize, ctrl: bool, shift: bool) -> Option<ItemDrag> {
         }
         if let Some(f) = fences.get_mut(i) {
             let n = f.sheets.get(f.active).map(|s| s.items.len()).unwrap_or(0);
-            let items_sheet = f.sheets.get(f.active).is_some_and(|s| s.dir().is_none());
             let mut collapse = false;
             let mut can_drag = false;
             {
@@ -355,22 +359,23 @@ fn press_item(i: usize, k: usize, ctrl: bool, shift: bool) -> Option<ItemDrag> {
                     sel.clear();
                 } else if shift {
                     sel.extend_to(k);
-                    can_drag = items_sheet && sel.contains(k);
+                    can_drag = sel.contains(k);
                 } else if ctrl {
                     sel.toggle(k);
-                    can_drag = items_sheet && sel.contains(k);
+                    can_drag = sel.contains(k);
                 } else if sel.contains(k) {
                     // keep a multi-selection intact at mouse-down so the whole selection can be dragged; an ordinary
                     // click without a drag collapses it on mouse-up
-                    if items_sheet { collapse = sel.items.len() > 1; can_drag = true; } else { sel.select_only(k); }
+                    collapse = sel.items.len() > 1;
+                    can_drag = true;
                 } else {
                     sel.select_only(k);
-                    can_drag = items_sheet;
+                    can_drag = true;
                 }
             }
             changed.push(f.hwnd.get());
             if can_drag {
-                pending = Some(ItemDrag { fence: i, item: k, start_x: 0, start_y: 0, dragging: false, collapse_on_up: collapse });
+                pending = Some(ItemDrag { fence: i, item: k, start_x: 0, start_y: 0, dragging: false, collapse_on_up: collapse, target: None });
             }
         }
     }
@@ -723,6 +728,47 @@ fn marquee_hits(sheet: &Sheet, client_width: i32, start: POINT, end: POINT) -> V
     hits
 }
 
+/// The final cell index a dragged icon targets at client point `pt` in the active sheet. Icons view maps the floor
+/// grid cell (including empty trailing cells, clamped to the last occupied index); list view maps the row. The title
+/// strip is not a drop target. None when the sheet is empty or the pointer is above the items.
+fn item_drop_index(sheet: &Sheet, client_width: i32, pt: POINT, n: usize) -> Option<usize> {
+    if n == 0 || pt.y < PAD + title_h() { return None; }
+    let raw = match sheet.view {
+        View::Icons => {
+            let (_, cw, ch) = crate::desk_metrics::desktop_metrics(sheet.scale);
+            let (cw, ch) = (sc(cw).max(1), sc(ch).max(1));
+            let cols = ((client_width - PAD * 2) / cw).max(1);
+            let col = ((pt.x - PAD).max(0) / cw).min(cols - 1);
+            let row = ((pt.y - (PAD + title_h())) / ch).max(0);
+            row * cols + col
+        }
+        View::List => ((pt.y - (PAD + title_h())).max(0) / sc(ROW).max(1)).max(0),
+    };
+    Some((raw.max(0) as usize).min(n - 1))
+}
+
+/// Moves the selected items (kept in their display order) so the first lands at final index `target`. Removing the
+/// selection first shortens the list, so `target` is clamped to the remaining list length. `target` must be an
+/// unselected item: dropping onto the dragged selection itself is a no-op. Returns the selection's new indices.
+fn reorder_selected_items(items: &mut Vec<String>, selected: &[usize], target: usize) -> Option<Vec<usize>> {
+    let mut wanted: Vec<usize> = selected.iter().copied().filter(|&k| k < items.len()).collect();
+    wanted.sort_unstable();
+    wanted.dedup();
+    if wanted.is_empty() || target >= items.len() || wanted.contains(&target) { return None; }
+    let moved: Vec<String> = wanted.iter().map(|&k| items[k].clone()).collect();
+    for &k in wanted.iter().rev() { items.remove(k); }
+    let at = target.min(items.len());
+    let count = moved.len();
+    let tail = items.split_off(at);
+    items.extend(moved);
+    items.extend(tail);
+    Some((at..at + count).collect())
+}
+
+/// Generated title of a blank items sheet at 1-based tab position `n`, shared by "+", the New sheet menu item and
+/// conversion of a folder mirror back to an ordinary storage sheet.
+fn default_sheet_title(n: usize) -> String { format!("{} {}", t!("收纳格", "Fence", tw: "收納格"), n) }
+
 /// Default tab title for a newly mapped folder: its own final path component (e.g. `项目资料`), so the mirror is
 /// recognizable without the user renaming the blank sheet first. Drive roots have no file name and keep the title.
 fn folder_sheet_title(folder: &Path) -> Option<String> {
@@ -740,11 +786,22 @@ fn folder_names(folder: &Path) -> Option<Vec<String>> {
     Some(names)
 }
 
-/// Refreshes one folder-backed sheet's runtime item list. `items` is only a cache for a mirror sheet (never written
-/// to fences.txt, which stores the folder path instead). True when the visible contents changed.
+/// Reconciles a live folder listing with the sheet's remembered display order: members still present keep their
+/// positions (including a manual drag or menu sort), names that disappeared are dropped, and newly created files are
+/// appended in the folder's case-insensitive name order.
+fn merge_folder_order(existing: &[String], current_alpha: &[String]) -> Vec<String> {
+    let known: std::collections::HashSet<&str> = current_alpha.iter().map(String::as_str).collect();
+    let mut order: Vec<String> = existing.iter().filter(|n| known.contains(n.as_str())).cloned().collect();
+    for name in current_alpha { if !order.contains(name) { order.push(name.clone()); } }
+    order
+}
+
+/// Refreshes one folder-backed sheet's runtime item list from disk while preserving the remembered relative order.
+/// True when the visible membership or order changed.
 fn refresh_sheet_folder(sheet: &mut Sheet) -> bool {
     let Some(folder) = sheet.folder.clone() else { return false };
-    let Some(names) = folder_names(&folder) else { return false };
+    let Some(current) = folder_names(&folder) else { return false };
+    let names = merge_folder_order(&sheet.items, &current);
     if sheet.items == names { return false; }
     sheet.items = names;
     true
@@ -797,6 +854,27 @@ fn prune_missing_item_members() {
         }
     }
     invalidate_hwnds(&changed);
+}
+
+/// Sorts a sheet's items in place with the same `listing::sort_rows` rules and real file metadata as the desktop's
+/// right-click "Sort icons by …" commands: folders first, ascending, by name / modification time / size. For mirrors
+/// this starts from the live folder metadata; for storage sheets from the real desktop files. True when order changed.
+fn sort_sheet_items(sheet: &mut Sheet, col: usize) -> bool {
+    if sheet.items.len() < 2 { return false; }
+    let before = sheet.items.clone();
+    let mut rows: Vec<Row> = sheet.items.iter().map(|name| {
+        let md = fs::metadata(item_path(sheet, name)).ok();
+        let dir = md.as_ref().is_some_and(|m| m.is_dir());
+        let size = if dir { SIZE_UNKNOWN } else { md.as_ref().map_or(0, |m| m.len()) };
+        let time = md.as_ref().map_or(0, |m| m.last_write_time());
+        Row { name: name.clone(), dir, size, time, icon: -1, thumb: -2, hdr: false, grp: -1 }
+    }).collect();
+    crate::listing::sort_rows(&mut rows, col, true, false);
+    sheet.items = rows.into_iter().map(|r| r.name).collect();
+    let changed = sheet.items != before;
+    // A sort that produced no movement still materializes the chosen order for a mirror whose runtime list had not
+    // yet been persisted; the caller saves on any successful invocation below.
+    changed
 }
 
 /// The real path of an item name: a folder sheet's folder, else the first desktop folder (the user's, then the
@@ -1032,7 +1110,9 @@ unsafe fn paint(h: HWND, i: usize) {
     text_at(&mut surf, "+", tab, c.text, false);
 
     let selected = f.sel.borrow().items.clone();
-    let releasing = ITEM_DRAG.lock().ok().is_some_and(|d| d.is_some_and(|d| d.dragging && d.fence == i));
+    let item_drag = ITEM_DRAG.lock().ok().and_then(|d| *d).filter(|d| d.dragging && d.fence == i);
+    let releasing = item_drag.is_some();
+    let drop_target = item_drag.and_then(|d| d.target);
     let Some(sh) = f.sheets.get_mut(f.active) else { return };
     let big = sh.view == View::Icons;
     let n = sh.items.len();
@@ -1042,8 +1122,12 @@ unsafe fn paint(h: HWND, i: usize) {
             View::Icons => icon_slot(k, rc.right, sh.scale),
             View::List => (PAD, list_slot(k).0, rc.right - PAD * 2, list_slot(k).1),
         };
+        if drop_target == Some(k) {
+            // destination cell for a manual drag within this sheet: accent wash behind the existing icon
+            surf.fill_round(RECT { left: x, top: y, right: x + cw, bottom: y + ch }, desk_icons::argb((body_a / 3).max(36), c.accent), sc(4));
+        }
         if selected.contains(&k) {
-            // while dragging the selection toward the desktop, dim its highlight as feedback that it is picked up
+            // while dragging, dim the selection as feedback that it is picked up (for reorder or desktop release)
             let fill = if releasing { desk_icons::argb((body_a / 4).max(1), sel_fill) } else { a_of(sel_fill) };
             surf.fill_round(RECT { left: x, top: y, right: x + cw, bottom: y + ch }, fill, sc(4));
         }
@@ -1217,6 +1301,9 @@ const M_ICONS: usize = 5;
 const M_LIST: usize = 6;
 const M_DELETE: usize = 11;
 const M_RENAME: usize = 22;
+const M_SORT_NAME: usize = 30;
+const M_SORT_DATE: usize = 31;
+const M_SORT_SIZE: usize = 32;
 /// Top entry added to the Shell's own file menu for members of a WinRust item sheet (not a mirrored folder).
 const SHELL_RELEASE_ID: u32 = 0x901C;
 
@@ -1266,14 +1353,15 @@ unsafe fn bg_menu(h: HWND, i: usize, at: POINT) {
     unsafe {
     clear_selections(); // any click on the fence's chrome/background cancels item highlights
     let m = CreatePopupMenu();
-    let sheets = FENCES.lock().map(|f| f.get(i).map(|f| f.sheets.len()).unwrap_or(0)).unwrap_or(0);
+    let (sheets, is_mirror) = FENCES.lock().map(|f| f.get(i).map(|f| (f.sheets.len(), f.sheets.get(f.active).is_some_and(|s| s.dir().is_some()))).unwrap_or((0, false))).unwrap_or((0, false));
     menu::item(m, M_SHEET, "\u{E710}", t!("新建 sheet", "New sheet", ja: "シートを新規作成", pt: "Nova folha", zh: "新建 sheet", es: "Nueva hoja", de: "Neues Blatt", fr: "Nouvelle feuille", tr: "Yeni sayfa", tw: "新增頁面", ko: "새 시트"), false);
     menu::item(m, M_RENAME, "\u{E8AC}", t!("重命名这个 sheet…", "Rename this sheet…", ja: "このシートの名前を変更…", pt: "Renomear esta folha…", zh: "重命名这个 sheet…", es: "Renombrar esta hoja…", de: "Dieses Blatt umbenennen …", fr: "Renommer cette feuille…", tr: "Bu sayfayı yeniden adlandır…", tw: "重新命名此頁面…", ko: "이 시트 이름 바꾸기…"), false);
     // The last sheet cannot be deleted on its own: with one sheet the only way out is dissolving the whole fence.
     if sheets > 1 { menu::item(m, M_DELSHEET, "\u{E74D}", t!("删除这个 sheet", "Delete this sheet", ja: "このシートを削除", pt: "Excluir esta folha", zh: "删除这个 sheet", es: "Eliminar esta hoja", de: "Dieses Blatt löschen", fr: "Supprimer cette feuille", tr: "Bu sayfayı sil", tw: "刪除此頁面", ko: "이 시트 삭제"), false); }
     menu::sep(m);
     menu::item(m, M_MAP, "\u{E8B7}", t!("映射文件夹…", "Mirror a folder…", ja: "フォルダーを割り当て…", pt: "Espelhar pasta…", zh: "映射文件夹…", es: "Reflejar carpeta…", de: "Ordner spiegeln …", fr: "Refléter un dossier…", tr: "Klasör eşle…", tw: "映射資料夾…", ko: "폴더 미러…"), false);
-    menu::item(m, M_UNMAP, "\u{E892}", t!("恢复为收纳格", "Back to an items sheet", ja: "収納に戻す", pt: "Voltar a cerca", zh: "恢复为收纳格", es: "Volver a cerca", de: "Zurück zum Fence", fr: "Revenir à la fence", tr: "Çite dön", tw: "恢復為收納格", ko: "펜스로 돌아가기"), false);
+    // Only a mapped folder can be restored. On an ordinary storage sheet this command would wipe its membership.
+    if is_mirror { menu::item(m, M_UNMAP, "\u{E892}", t!("恢复为收纳格", "Back to an items sheet", ja: "収納に戻す", pt: "Voltar a cerca", zh: "恢复为收纳格", es: "Volver a cerca", de: "Zurück zum Fence", fr: "Revenir à la fence", tr: "Çite dön", tw: "恢復為收納格", ko: "펜스로 돌아가기"), false); }
     menu::sep(m);
     menu::item(m, M_ICONS, "\u{E8A9}", t!("图标视图", "Icons", ja: "アイコン", pt: "Ícones", zh: "图标视图", es: "Iconos", de: "Symbole", fr: "Icônes", tr: "Simgeler", tw: "圖示檢視", ko: "아이콘 보기"), FENCES.lock().map(|f| f.get(i).is_some_and(|f| f.sheets.get(f.active).is_some_and(|s| s.view == View::Icons))).unwrap_or(false));
     menu::item(m, M_LIST, "\u{EA37}", t!("列表视图", "List", ja: "リスト", pt: "Lista", zh: "列表视图", es: "Lista", de: "Liste", fr: "Liste", tr: "Liste", tw: "清單檢視", ko: "목록 보기"), FENCES.lock().map(|f| f.get(i).is_some_and(|f| f.sheets.get(f.active).is_some_and(|s| s.view == View::List))).unwrap_or(false));
@@ -1290,6 +1378,12 @@ unsafe fn bg_menu(h: HWND, i: usize, at: POINT) {
         menu::item(sizes, id, "\u{E740}", label, preset == cur_scale);
     }
     menu::submenu(m, "\u{E740}", t!("图标大小", "Icon size", ja: "アイコンのサイズ", pt: "Tamanho dos ícones", zh: "图标大小", es: "Tamaño de los iconos", de: "Symbolgröße", fr: "Taille des icônes", tr: "Simge boyutu", tw: "圖示大小", ko: "아이콘 크기"), sizes);
+    // The desktop background menu's own three arrange commands, applied to this sheet's item order.
+    let sort = CreatePopupMenu();
+    menu::item(sort, M_SORT_NAME, "\u{E8D2}", t!("Упорядочить значки по имени", "Sort icons by name", ja: "名前順にアイコンを並べ替え", pt: "Classificar ícones por nome", zh: "按名称排列图标", es: "Ordenar íconos por nombre", de: "Symbole nach Name sortieren", fr: "Trier les icônes par nom", tr: "Simgeleri ada göre sırala", tw: "依名稱排列圖示"), false);
+    menu::item(sort, M_SORT_DATE, "\u{E787}", t!("Упорядочить значки по дате", "Sort icons by date", ja: "日付順にアイコンを並べ替え", pt: "Classificar ícones por data", zh: "按日期排列图标", es: "Ordenar íconos por fecha", de: "Symbole nach Datum sortieren", fr: "Trier les icônes par date", tr: "Simgeleri tarihe göre sırala", tw: "依日期排列圖示"), false);
+    menu::item(sort, M_SORT_SIZE, "\u{E9D9}", t!("Упорядочить значки по размеру", "Sort icons by size", ja: "サイズ順にアイコンを並べ替え", pt: "Classificar ícones por tamanho", zh: "按大小排列图标", es: "Ordenar íconos por tamaño", de: "Symbole nach Größe sortieren", fr: "Trier les icônes par taille", tr: "Simgeleri boyuta göre sırala", tw: "依大小排列圖示"), false);
+    menu::submenu(m, "\u{E8CB}", t!("Сортировка", "Sort by", ja: "並べ替え", pt: "Classificar por", zh: "排序方式", es: "Ordenar por", de: "Sortieren nach", fr: "Trier par", tr: "Sırala", tw: "排序方式"), sort);
     menu::sep(m);
     let dissolve = t!("Расформировать фенс", "Dissolve fence", ja: "フェンスを解散", pt: "Dissolver cerca", zh: "解散格子", es: "Disolver valla", de: "Fence auflösen", fr: "Dissoudre la fence", tr: "Çiti dağıt", tw: "解散收納格", ko: "펜스 해산");
     menu::item(m, M_DELETE, "\u{E74D}", dissolve, false);
@@ -1302,11 +1396,27 @@ unsafe fn bg_menu(h: HWND, i: usize, at: POINT) {
     if let Ok(mut f) = FENCES.lock() {
         if let Some(f) = f.get_mut(i) {
             match id {
-                M_SHEET if f.sheets.len() < MAX_SHEETS => { let n = f.sheets.len() + 1; f.sheets.push(Sheet::new(&format!("{} {}", t!("收纳格", "Fence", tw: "收納格"), n))); f.active = f.sheets.len() - 1; f.sel.borrow_mut().clear(); changed = true; }
+                M_SHEET if f.sheets.len() < MAX_SHEETS => { let n = f.sheets.len() + 1; f.sheets.push(Sheet::new(&default_sheet_title(n))); f.active = f.sheets.len() - 1; f.sel.borrow_mut().clear(); changed = true; }
                 M_DELSHEET if f.sheets.len() > 1 => { f.sheets.remove(f.active); f.active = f.active.saturating_sub(1); f.sel.borrow_mut().clear(); changed = true; }
                 M_MAP => want_map = true,
-                M_UNMAP => { if let Some(s) = f.sheets.get_mut(f.active) { s.folder = None; s.items.clear(); f.sel.borrow_mut().clear(); changed = true; } }
+                M_UNMAP => {
+                    let position = f.active + 1;
+                    if let Some(s) = f.sheets.get_mut(f.active) {
+                        if s.folder.take().is_some() {
+                            s.items.clear();
+                            s.title = default_sheet_title(position); // freshly initialized blank storage sheet name
+                            f.sel.borrow_mut().clear();
+                            changed = true;
+                        }
+                    }
+                }
                 M_ICONS | M_LIST => { if let Some(s) = f.sheets.get_mut(f.active) { s.view = if id == M_ICONS { View::Icons } else { View::List }; changed = true; } }
+                M_SORT_NAME | M_SORT_DATE | M_SORT_SIZE => {
+                    if let Some(s) = f.sheets.get_mut(f.active) {
+                        let col = match id { M_SORT_DATE => 1, M_SORT_SIZE => 3, _ => 0 };
+                        if sort_sheet_items(s, col) { f.sel.borrow_mut().clear(); changed = true; }
+                    }
+                }
                 id if SIZES.iter().any(|(sid, _)| *sid == id) => { if let Some((_, preset)) = SIZES.iter().find(|(sid, _)| *sid == id) { if let Some(s) = f.sheets.get_mut(f.active) { s.scale = *preset; changed = true; } } }
                 M_DELETE => want_delete = true,
                 M_RENAME => want_rename = true,
@@ -1674,13 +1784,65 @@ unsafe fn update_marquee_move(h: HWND, i: usize, lp: LPARAM) -> bool {
     true
 }
 
+/// The topmost fence under a screen point, or None on the bare desktop.
+fn fence_under(screen: POINT) -> Option<usize> {
+    let fences = FENCES.lock().ok()?;
+    for (k, f) in fences.iter().enumerate().rev() {
+        let hw = f.hwnd.get();
+        if hw == 0 { continue; }
+        let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        unsafe { GetWindowRect(hw as *mut _, &mut rc); }
+        if screen.x >= rc.left && screen.x < rc.right && screen.y >= rc.top && screen.y < rc.bottom { return Some(k); }
+    }
+    None
+}
+
+fn over_any_fence(screen: POINT) -> bool { fence_under(screen).is_some() }
+
+/// Where a dragged selection would land if released at `client` over this same fence, or None when the pointer is
+/// outside it, over its title/blank without an item index, or over one of the dragged items (no-op).
+fn item_reorder_target(i: usize, client: POINT, screen: POINT) -> Option<usize> {
+    if fence_under(screen) != Some(i) { return None; }
+    let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    unsafe { GetClientRect(FENCES.lock().ok()?.get(i)?.hwnd.get() as *mut _, &mut rc) };
+    let fences = FENCES.lock().ok()?;
+    let f = fences.get(i)?;
+    let sh = f.sheets.get(f.active)?;
+    if rc.right <= 0 || rc.bottom <= 0 { return None; }
+    let target = item_drop_index(sh, rc.right, client, sh.items.len())?;
+    let selected = f.sel.borrow();
+    (!selected.items.is_empty() && !selected.items.contains(&target)).then_some(target)
+}
+
+/// Applies a manual drag inside the active sheet: moves the selected icons as a group to unselected destination
+/// `target`, keeps those icons selected at their new indices, saves the order, and repaints. True when moved.
+fn reorder_items_at(h: HWND, i: usize, target: usize) -> bool {
+    let moved = FENCES.lock().ok().and_then(|mut fences| {
+        let f = fences.get_mut(i)?;
+        let active = f.active;
+        let selected = f.sel.borrow().items.clone();
+        let sh = f.sheets.get_mut(active)?;
+        let new_sel = reorder_selected_items(&mut sh.items, &selected, target)?;
+        let mut sel = f.sel.borrow_mut();
+        sel.items = new_sel.clone();
+        sel.anchor = new_sel.first().copied();
+        Some((selected, new_sel))
+    });
+    let Some((old, new_sel)) = moved else { return false };
+    save();
+    unsafe { InvalidateRect(h, ptr::null(), 0); }
+    trace(&format!("items fence{i} moved {old:?} -> {new_sel:?}"));
+    true
+}
+
 /// A left-move while an item press is captured: until the system drag threshold it is still a click; after it the
-/// whole selection is being dragged out, with a move cursor and dimmed highlight.
+/// whole selection can be dropped on an unselected cell of this sheet to change its order, or dragged to bare desktop
+/// to release membership. The target cell gets an accent preview; dragged icons keep their dimmed selected highlight.
 unsafe fn update_item_drag_move(h: HWND, i: usize, lp: LPARAM) -> bool {
-    let pt = POINT { x: lp as i16 as i32, y: (lp >> 16) as i16 as i32 };
+    let pt = mouse_point(lp);
     let mut sp = pt;
     unsafe { ClientToScreen(h, &mut sp) };
-    let started = {
+    let (started, dragging) = {
         let mut g = ITEM_DRAG.lock().unwrap_or_else(|e| e.into_inner());
         let Some(d) = g.as_mut() else { return false };
         if d.fence != i { return false; }
@@ -1688,24 +1850,21 @@ unsafe fn update_item_drag_move(h: HWND, i: usize, lp: LPARAM) -> bool {
             let (tx, ty) = unsafe { (GetSystemMetrics(SM_CXDRAG).max(sc(4)), GetSystemMetrics(SM_CYDRAG).max(sc(4))) };
             if !drag_passed(sp.x - d.start_x, sp.y - d.start_y, tx, ty) { return true; }
             d.dragging = true;
-            true
+            (true, true)
+        } else { (false, true) }
+    };
+    let target = if dragging { item_reorder_target(i, pt, sp) } else { None };
+    let changed = {
+        let mut g = ITEM_DRAG.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(d) = g.as_mut() {
+            if d.target != target { d.target = target; true } else { false }
         } else { false }
     };
-    if started { trace(&format!("items fence{i} drag started")); invalidate_fence(i); }
+    if started { trace(&format!("items fence{i} drag started")); }
+    if started || changed { invalidate_fence(i); }
+    if changed { trace(&format!("items fence{i} reorder target {target:?}")); }
     unsafe { SetCursor(LoadCursorW(ptr::null_mut(), IDC_SIZEALL)); }
     true
-}
-
-/// Whether a screen point lies on any fence window (used to cancel an item drag released over a fence).
-fn over_any_fence(screen: POINT) -> bool {
-    let Ok(fences) = FENCES.lock() else { return false };
-    fences.iter().any(|f| {
-        let hw = f.hwnd.get();
-        if hw == 0 { return false; }
-        let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-        unsafe { GetWindowRect(hw as *mut _, &mut rc); }
-        screen.x >= rc.left && screen.x < rc.right && screen.y >= rc.top && screen.y < rc.bottom
-    })
 }
 
 /// Whether the top window at this screen point belongs to the open desktop (its icon list or desktop chrome), as
@@ -1725,6 +1884,12 @@ fn over_open_desktop(point: POINT) -> bool {
 /// Ends a dragged selection. Releasing outside every fence and over the open desktop removes those names from the
 /// items sheet; their files were never moved, so the desktop icons simply reappear. Anything else cancels the drag.
 fn finish_item_drag(h: HWND, i: usize, drop: POINT) -> bool {
+    let items_sheet = FENCES.lock().ok().and_then(|f| f.get(i).and_then(|f| f.sheets.get(f.active)).map(|s| s.dir().is_none())).unwrap_or(false);
+    if !items_sheet {
+        invalidate_fence(i);
+        trace(&format!("items fence{i} drag outside ignored for a folder mirror (files stay in their folder)"));
+        return false;
+    }
     if over_any_fence(drop) || !over_open_desktop(drop) {
         invalidate_fence(i);
         trace(&format!("items fence{i} drag cancelled (not released on bare desktop)"));
@@ -1937,7 +2102,7 @@ unsafe extern "system" fn fence_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
                         let f = f.get_mut(i)?;
                         if f.sheets.len() >= MAX_SHEETS { return None; }
                         let n = f.sheets.len() + 1;
-                        f.sheets.push(Sheet::new(&format!("{} {}", t!("收纳格", "Fence", tw: "收納格"), n)));
+                        f.sheets.push(Sheet::new(&default_sheet_title(n)));
                         f.active = f.sheets.len() - 1;
                         Some(())
                     });
@@ -2064,9 +2229,12 @@ unsafe extern "system" fn fence_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
             if let Some(d) = item_drag {
                 if m == WM_LBUTTONUP {
                     if d.dragging {
-                        let pt = POINT { x: lp as i16 as i32, y: (lp >> 16) as i16 as i32 };
+                        let pt = mouse_point(lp);
                         let mut drop = pt; ClientToScreen(h, &mut drop);
-                        finish_item_drag(h, i, drop);
+                        // Over an unselected cell of this same fence: manually reposition the dragged selection.
+                        // Over the dragged cells themselves: no-op. Outside all fences on the desktop: release.
+                        if let Some(target) = item_reorder_target(i, pt, drop) { reorder_items_at(h, i, target); }
+                        else { finish_item_drag(h, i, drop); }
                     } else if d.collapse_on_up {
                         if let Ok(mut fences) = FENCES.lock() {
                             if let Some(f) = fences.get_mut(i) { f.sel.borrow_mut().select_only(d.item); }
@@ -2652,5 +2820,80 @@ mod tests {
         assert_eq!(load_text(old)[0].sheets[0].title, "项目资料");
         let custom = "fence\t10\t20\t400\t300\nsheet\t我的资料\tfolder\tD:\\OneDrive\\项目资料\ticons\t75\n";
         assert_eq!(load_text(custom)[0].sheets[0].title, "我的资料");
+    }
+
+    #[test]
+    fn manual_item_reorder_moves_single_or_group_and_updates_selection() {
+        let base = || ["A", "B", "C", "D", "E"].into_iter().map(String::from).collect::<Vec<_>>();
+        let mut items = base();
+        assert_eq!(reorder_selected_items(&mut items, &[1], 3), Some(vec![3]));
+        assert_eq!(items, ["A", "C", "D", "B", "E"]);
+        assert_eq!(reorder_selected_items(&mut items, &[3], 4), Some(vec![4]));
+        assert_eq!(items, ["A", "C", "D", "E", "B"]); // empty trailing cell clamps to the last visible position
+        let mut items = base();
+        assert_eq!(reorder_selected_items(&mut items, &[3, 1], 4), Some(vec![3, 4]));
+        assert_eq!(items, ["A", "C", "E", "B", "D"]); // a dragged multi-selection keeps its relative order
+        let mut items = base();
+        assert_eq!(reorder_selected_items(&mut items, &[1, 3], 3), None); // dropped on itself: no-op
+        assert_eq!(items, base());
+        assert_eq!(reorder_selected_items(&mut items, &[], 2), None);
+        assert_eq!(reorder_selected_items(&mut items, &[1], 99), None);
+    }
+
+    #[test]
+    fn drop_index_maps_icon_grid_and_list_rows() {
+        ui::set_dpi(96);
+        let mut sh = Sheet::new("drag");
+        sh.view = View::Icons;
+        sh.scale = 100;
+        sh.items = (0..30).map(|k| format!("I{k}")).collect();
+        let w = 800;
+        let (_, cw, ch) = crate::desk_metrics::desktop_metrics(sh.scale);
+        let (cw, ch) = (sc(cw).max(1), sc(ch).max(1));
+        let cols = ((w - PAD * 2) / cw).max(1) as usize;
+        let top = PAD + title_h();
+        assert!(cols >= 2);
+        assert_eq!(item_drop_index(&sh, w, POINT { x: PAD + 1, y: top + 1 }, 30), Some(0));
+        assert_eq!(item_drop_index(&sh, w, POINT { x: PAD + cw + 1, y: top + 1 }, 30), Some(1));
+        assert_eq!(item_drop_index(&sh, w, POINT { x: PAD + 1, y: top + ch + 1 }, 30), Some(cols));
+        assert_eq!(item_drop_index(&sh, w, POINT { x: w + 500, y: top + ch * 50 }, 30), Some(29)); // empty trailing cell -> end
+        assert_eq!(item_drop_index(&sh, w, POINT { x: 20, y: top - 1 }, 30), None); // title bar is not a drop target
+        sh.view = View::List;
+        assert_eq!(item_drop_index(&sh, w, POINT { x: 200, y: top + 2 }, 30), Some(0));
+        assert_eq!(item_drop_index(&sh, w, POINT { x: 200, y: top + sc(ROW) * 2 + 2 }, 30), Some(2));
+        assert_eq!(item_drop_index(&sh, w, POINT { x: 200, y: top + sc(ROW) * 99 }, 30), Some(29));
+    }
+
+    #[test]
+    fn sheet_sort_matches_desktop_rules_and_mirror_order_round_trips() {
+        let base = std::env::temp_dir().join(format!("winrust-fence-sort-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("zeta_dir")).unwrap();
+        fs::create_dir_all(base.join("alpha_dir")).unwrap();
+        for (name, size, stamp) in [("Alpha.txt", 1, 300u64), ("beta.txt", 3, 100), ("gamma.txt", 2, 200)] {
+            let p = base.join(name);
+            fs::write(&p, vec![b'x'; size]).unwrap();
+            let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000 + stamp);
+            fs::OpenOptions::new().write(true).open(&p).unwrap().set_modified(t).unwrap();
+        }
+        let mut sh = Sheet::new("资料");
+        sh.folder = Some(base.clone());
+        assert!(refresh_sheet_folder(&mut sh));
+        assert!(sort_sheet_items(&mut sh, 0));
+        assert_eq!(sh.items, ["alpha_dir", "zeta_dir", "Alpha.txt", "beta.txt", "gamma.txt"]);
+        assert!(sort_sheet_items(&mut sh, 3));
+        assert_eq!(sh.items, ["alpha_dir", "zeta_dir", "Alpha.txt", "gamma.txt", "beta.txt"]);
+        assert!(sort_sheet_items(&mut sh, 1));
+        assert_eq!(&sh.items[sh.items.len() - 3..], ["beta.txt", "gamma.txt", "Alpha.txt"]);
+        let order = sh.items.clone();
+        let mut f = fence_titles(&["placeholder"]);
+        f.sheets[0] = sh;
+        let back = load_text(&save_text(&[f]));
+        assert_eq!(back[0].sheets[0].folder.as_deref(), Some(base.as_path()));
+        assert_eq!(back[0].sheets[0].items, order, "a mirror's manual/sorted order survives save and load");
+        let mut back_sh = back.into_iter().next().unwrap().sheets.into_iter().next().unwrap();
+        assert!(!refresh_sheet_folder(&mut back_sh), "folder polling preserves the saved manual order");
+        assert_eq!(back_sh.items, order);
+        let _ = fs::remove_dir_all(&base);
     }
 }
