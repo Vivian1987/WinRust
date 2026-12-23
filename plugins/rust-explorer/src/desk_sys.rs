@@ -26,10 +26,12 @@ pub(crate) fn is_special_row(name: &str) -> bool {
 
 pub(crate) fn bin_shown() -> bool { !bin_hidden() && !deskicons::hidden(deskicons::RECYCLE_BIN) }
 
-/// "Hide the system icons on the desktop" marker: This PC, Control Panel, Network and the user folder; absent by default.
-pub(crate) fn sysicons_hidden_marker() -> PathBuf { icons_marker().with_file_name("desktop-sysicons-hidden.txt") }
+/// The four system icons beside the Recycle Bin; Windows' own desktop-icon values decide each one independently.
+pub(crate) const SYSTEM_ICONS: [&str; 4] = [deskicons::USERS_FILES, deskicons::THIS_PC, deskicons::NETWORK, deskicons::CONTROL_PANEL];
 
-pub(crate) fn sysicons_hidden() -> bool { sysicons_hidden_marker().exists() }
+/// All four optional system icons are currently shown. False on a fresh profile, where their registry values are
+/// absent and Windows' default hides them.
+pub(crate) fn system_icons_shown() -> bool { SYSTEM_ICONS.iter().all(|clsid| !deskicons::hidden(clsid)) }
 
 /// The background menu's "Show Recycle Bin": in step with Windows' desktop icon dialog, hiding writes its registry
 /// value too, showing clears it (#1073).
@@ -43,26 +45,31 @@ pub(crate) fn flip_bin() {
     }
 }
 
-/// The background menu's "Show system icons": our own master switch for the four rows under the Recycle Bin.
-pub(crate) fn flip_sysicons() { flip_marker(&sysicons_hidden_marker()); }
+/// The background menu's "Show system icons": a shortcut for ticking or clearing all four optional icons in
+/// Windows' own desktop-icon settings, writing the same explicit `0`/`1` values as its dialog.
+pub(crate) fn toggle_sysicons() {
+    let shown = !system_icons_shown();
+    for clsid in SYSTEM_ICONS {
+        let _ = deskicons::set_shown(clsid, shown);
+    }
+}
 
 /// The namespace rows the desktop starts with, in their fixed pinned order: the user folder, This PC, Network, the
-/// Recycle Bin, Control Panel. The Recycle Bin keeps its own switch and the rest answer to View -> Show system icons;
-/// every row also follows Windows' own desktop icon settings. `dir: false` keeps the namespace rows off the drop
-/// targets; the home folder is a real folder and accepts drops.
+/// Recycle Bin, Control Panel. The Recycle Bin keeps its own switch and every row follows Windows' own desktop-icon
+/// values, including the absent-value defaults (only the Recycle Bin starts shown). `dir: false` keeps the namespace
+/// rows off the drop targets; the home folder is a real folder and accepts drops.
 pub(crate) fn special_desktop_rows() -> Vec<Row> {
     let mut rows = vec![];
-    let sys = !sysicons_hidden();
-    if sys && !deskicons::hidden(deskicons::USERS_FILES) {
+    if !deskicons::hidden(deskicons::USERS_FILES) {
         if let Some(home) = home_row().filter(|p| Path::new(p).is_dir()) {
             rows.push(Row { name: home, dir: true, size: 0, time: 0, icon: -1, thumb: -2, hdr: false, grp: -1 });
         }
     }
     for (name, clsid) in [(THIS_PC_NS, deskicons::THIS_PC), (NETWORK, deskicons::NETWORK)] {
-        if sys && !deskicons::hidden(clsid) { rows.push(Row { name: name.into(), dir: false, size: 0, time: 0, icon: -1, thumb: -2, hdr: false, grp: -1 }); }
+        if !deskicons::hidden(clsid) { rows.push(Row { name: name.into(), dir: false, size: 0, time: 0, icon: -1, thumb: -2, hdr: false, grp: -1 }); }
     }
     if bin_shown() { rows.push(Row { name: BIN.into(), dir: false, size: 0, time: 0, icon: -1, thumb: -2, hdr: false, grp: -1 }); }
-    if sys && !deskicons::hidden(deskicons::CONTROL_PANEL) { rows.push(Row { name: CONTROL_PANEL.into(), dir: false, size: 0, time: 0, icon: -1, thumb: -2, hdr: false, grp: -1 }); }
+    if !deskicons::hidden(deskicons::CONTROL_PANEL) { rows.push(Row { name: CONTROL_PANEL.into(), dir: false, size: 0, time: 0, icon: -1, thumb: -2, hdr: false, grp: -1 }); }
     rows
 }
 
@@ -91,7 +98,8 @@ pub(crate) fn namespace_icon(p: &Path) -> Option<i32> {
         return Some(si.iSysImageIndex);
     }
     if name.eq_ignore_ascii_case(CONTROL_PANEL) {
-        return Some(icon_of(&PathBuf::from(r"C:\Windows\System32\control.exe"), false));
+        let control = winrust_common::launch::system_program("control.exe");
+        return Some(icon_of(&PathBuf::from(control), false));
     }
     None
 }
@@ -157,8 +165,12 @@ mod tests {
 
     #[test]
     fn custom_namespace_rows_use_the_current_language_for_their_titles() {
-        assert_eq!(shown_name(THIS_PC_NS, true), "Этот компьютер");
-        assert_eq!(shown_name(CONTROL_PANEL, true), "Панель управления");
-        assert_eq!(shown_name(NETWORK, true), "Сеть");
+        let english = winrust_common::en!();
+        let pc = if english { "This PC" } else { "Этот компьютер" };
+        let control = if english { "Control Panel" } else { "Панель управления" };
+        let network = if english { "Network" } else { "Сеть" };
+        assert_eq!(shown_name(THIS_PC_NS, true), pc);
+        assert_eq!(shown_name(CONTROL_PANEL, true), control);
+        assert_eq!(shown_name(NETWORK, true), network);
     }
 }
