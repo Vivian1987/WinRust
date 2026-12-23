@@ -158,11 +158,12 @@ pub(crate) fn undo_kind() -> Option<barmenu::Item> {
 /// Puts every window of the last arrangement back where it was: the same placement, its maximized state included.
 pub(crate) unsafe fn undo() {
     let Some((_, placements)) = UNDO.take() else { return };
-    for (w, wp) in placements {
+    for (w, mut wp) in placements {
         if IsWindow(w) == 0 {
             continue;
         }
         // the placement as it was kept, its maximized state included: showCmd does the restoring
+        wp.flags |= WPF_ASYNCWINDOWPLACEMENT;
         let _ = SetWindowPlacement(w, &wp);
     }
 }
